@@ -1,0 +1,10 @@
+# Core
+python-dotenv
+
+# Testing
+pytest
+pytest-cov
+
+# Linting and formatting
+ruff
+black

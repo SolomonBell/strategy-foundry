@@ -216,3 +216,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Strategy Foundry — project-specific
+.DS_Store
+data/raw/
+data/processed/
+results/
