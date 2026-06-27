@@ -31,6 +31,29 @@ All pipeline objects are defined as typed Python dataclasses in `src/core/`. Eac
 
 See [docs/system-design.md](docs/system-design.md) for full field definitions and design rationale.
 
+### Experiment Lifecycle Orchestration
+
+`ExperimentManager` (`src/agents/experiment_manager.py`) coordinates the full lifecycle of an experiment — enforcing pipeline order, validating cross-object ID consistency, and persisting state after every transition.
+
+```python
+from src.agents import ExperimentManager
+from src.database import ExperimentStore
+
+store = ExperimentStore(base_dir="experiments")
+manager = ExperimentManager(store=store)
+
+exp = manager.create_experiment(name="sma-v1", hypothesis_id=hyp.id, spec_id=spec.id)
+manager.attach_generated_strategy(exp.id, strategy)
+manager.attach_backtest_result(exp.id, result)
+manager.attach_scorecard(exp.id, scorecard)
+manager.finalize_experiment(exp.id, next_steps="Add regime filter.")
+
+# Or, if anything goes wrong at any stage:
+manager.fail_experiment(exp.id, stage="backtesting", reason="Data file missing.")
+```
+
+Lifecycle states: `RUNNING` → `COMPLETED` or `FAILED`. Terminal states are permanent — retry by creating a new experiment with `parent_experiment_id` set to the failed one.
+
 ### Experiment Storage
 
 `ExperimentStore` (`src/database/experiment_store.py`) persists each `Experiment` to disk as JSON:

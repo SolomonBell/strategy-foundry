@@ -400,6 +400,7 @@ class Experiment:
     # Lineage
     parent_experiment_id: Optional[str] = None
     child_experiment_ids: list[str] = field(default_factory=list)
+    source_note_ids: list[str] = field(default_factory=list)
 
     # Outcome
     passed: Optional[bool] = None
