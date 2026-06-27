@@ -14,6 +14,25 @@ The platform is designed to compound research over months: each experiment feeds
 
 ---
 
+## Core Data Models
+
+All pipeline objects are defined as typed Python dataclasses in `src/core/`. Each model maps to a stage in the research pipeline:
+
+| Model | Stage | Purpose |
+|---|---|---|
+| `ResearchNote` | Research ingestion | A single piece of source material (paper, report, manual note) |
+| `Hypothesis` | Hypothesis generation | A formally stated, falsifiable claim about a market edge |
+| `StrategySpec` | Strategy specification | Complete machine-readable description of a strategy |
+| `GeneratedStrategy` | Code generation | The executable Python code artifact and its provenance |
+| `BacktestResult` | Backtesting | Raw simulation output with full data provenance |
+| `Scorecard` | Scoring | Pass/fail evaluation against defined thresholds |
+| `Experiment` | Experiment storage | Top-level record linking all pipeline artifacts |
+| `LearningMemory` | Learning loop | A structured insight extracted from experiment history |
+
+See [docs/system-design.md](docs/system-design.md) for full field definitions and design rationale.
+
+---
+
 ## Planned Modules
 
 | Module | Purpose |
@@ -61,8 +80,8 @@ strategy-foundry/
 
 | Phase | Focus | Status |
 |---|---|---|
-| 0 | Repository foundation | In progress |
-| 1 | Local backtesting MVP | Planned |
+| 0 | Repository foundation | Complete |
+| 1 | Local backtesting MVP | In progress |
 | 2 | Structured strategy specifications | Planned |
 | 3 | LLM-generated strategy code | Planned |
 | 4 | Research ingestion pipeline | Planned |
@@ -117,7 +136,8 @@ black src tests
 
 ## Documentation
 
-- [Architecture](docs/architecture.md) — System design and component overview
+- [System Design](docs/system-design.md) — Core pipeline, data models, and design principles
+- [Architecture](docs/architecture.md) — Component diagrams and interface overview
 - [Roadmap](docs/roadmap.md) — Development phases and milestones
 - [Research Notes](docs/research-notes.md) — Running log of research findings
 
