@@ -215,11 +215,33 @@ python -m src.cli show a1b2c3d4-...
 # }
 ```
 
+**Run a full-lifecycle demo experiment**
+
+```bash
+python -m src.cli demo-experiment
+# Manual demo experiment created successfully
+#
+# Experiment ID:   a1b2c3d4-...
+# Status:          completed
+# Passed:          True
+#
+# Storage Path:    experiments/a1b2c3d4-.../metadata.json
+```
+
+`demo-experiment` exercises every stage of the research pipeline using
+placeholder data — no market data, no APIs, no LLMs. It creates a
+`ResearchNote`, `Hypothesis`, `StrategySpec`, `GeneratedStrategy`,
+`BacktestResult`, and `Scorecard`, runs them through `ExperimentManager`,
+and saves all artifacts to disk. This is a development and verification
+tool, not a trading strategy.
+
 **Run the demo script**
 
 ```bash
 bash scripts/demo.sh
 ```
+
+The script runs `create`, `demo-experiment`, `list`, and `show` in sequence.
 
 **Available options**
 
@@ -227,6 +249,11 @@ bash scripts/demo.sh
 python -m src.cli --help
 python -m src.cli --experiments-dir /custom/path list
 ```
+
+**Generated experiments are gitignored**
+
+The `experiments/` directory is listed in `.gitignore`. Experiment data
+written by the CLI never enters version control.
 
 ---
 

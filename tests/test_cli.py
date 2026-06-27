@@ -260,3 +260,183 @@ def test_help_command_exits_zero(tmp_path):
 def test_help_command_prints_usage(tmp_path):
     result = cli("help", experiments_dir=tmp_path)
     assert "usage" in result.stdout.lower()
+
+
+# ---------------------------------------------------------------------------
+# demo-experiment
+# ---------------------------------------------------------------------------
+
+
+def _run_demo(tmp_path):
+    """Run demo-experiment and return (result, exp_id)."""
+    result = cli("demo-experiment", experiments_dir=tmp_path)
+    exp_id = _extract_id(result.stdout)
+    return result, exp_id
+
+
+def test_demo_exits_zero(tmp_path):
+    result, _ = _run_demo(tmp_path)
+    assert result.returncode == 0
+
+
+def test_demo_prints_success_message(tmp_path):
+    result, _ = _run_demo(tmp_path)
+    assert "Manual demo experiment created successfully" in result.stdout
+
+
+def test_demo_prints_experiment_id(tmp_path):
+    result, _ = _run_demo(tmp_path)
+    assert "Experiment ID:" in result.stdout
+
+
+def test_demo_prints_status(tmp_path):
+    result, _ = _run_demo(tmp_path)
+    assert "Status:" in result.stdout
+
+
+def test_demo_prints_passed(tmp_path):
+    result, _ = _run_demo(tmp_path)
+    assert "Passed:" in result.stdout
+
+
+def test_demo_prints_storage_path(tmp_path):
+    result, _ = _run_demo(tmp_path)
+    assert "Storage Path:" in result.stdout
+
+
+def test_demo_experiment_directory_created(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    assert (tmp_path / exp_id).is_dir()
+
+
+def test_demo_metadata_json_exists(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    assert (tmp_path / exp_id / "metadata.json").exists()
+
+
+def test_demo_status_is_completed(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    data = json.loads((tmp_path / exp_id / "metadata.json").read_text())
+    assert data["status"] == "completed"
+
+
+def test_demo_passed_is_true(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    data = json.loads((tmp_path / exp_id / "metadata.json").read_text())
+    assert data["passed"] is True
+
+
+def test_demo_scorecard_attached(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    data = json.loads((tmp_path / exp_id / "metadata.json").read_text())
+    assert data["scorecard_id"] is not None
+
+
+def test_demo_strategy_attached(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    data = json.loads((tmp_path / exp_id / "metadata.json").read_text())
+    assert data["strategy_id"] is not None
+
+
+def test_demo_backtest_result_attached(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    data = json.loads((tmp_path / exp_id / "metadata.json").read_text())
+    assert data["backtest_result_id"] is not None
+
+
+def test_demo_source_note_linked(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    data = json.loads((tmp_path / exp_id / "metadata.json").read_text())
+    assert len(data["source_note_ids"]) == 1
+
+
+def test_demo_completed_at_set(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    data = json.loads((tmp_path / exp_id / "metadata.json").read_text())
+    assert data["completed_at"] is not None
+
+
+def test_demo_lifecycle_all_pipeline_ids_set(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    data = json.loads((tmp_path / exp_id / "metadata.json").read_text())
+    assert data["strategy_id"] is not None
+    assert data["backtest_result_id"] is not None
+    assert data["scorecard_id"] is not None
+    assert data["passed"] is True
+    assert data["status"] == "completed"
+
+
+def test_demo_companion_artifacts_saved(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    exp_dir = tmp_path / exp_id
+    for filename in [
+        "research_note.json",
+        "hypothesis.json",
+        "strategy_spec.json",
+        "generated_strategy.json",
+        "backtest_result.json",
+        "scorecard.json",
+    ]:
+        assert (exp_dir / filename).exists(), f"Missing {filename}"
+
+
+def test_demo_companion_artifacts_are_valid_json(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    exp_dir = tmp_path / exp_id
+    for filename in [
+        "research_note.json",
+        "hypothesis.json",
+        "strategy_spec.json",
+        "generated_strategy.json",
+        "backtest_result.json",
+        "scorecard.json",
+    ]:
+        data = json.loads((exp_dir / filename).read_text())
+        assert isinstance(data, dict), f"{filename} did not parse as a dict"
+
+
+def test_demo_hypothesis_links_to_note(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    exp_dir = tmp_path / exp_id
+    note = json.loads((exp_dir / "research_note.json").read_text())
+    hyp = json.loads((exp_dir / "hypothesis.json").read_text())
+    assert note["id"] in hyp["source_note_ids"]
+
+
+def test_demo_spec_links_to_hypothesis(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    exp_dir = tmp_path / exp_id
+    hyp = json.loads((exp_dir / "hypothesis.json").read_text())
+    spec = json.loads((exp_dir / "strategy_spec.json").read_text())
+    assert spec["hypothesis_id"] == hyp["id"]
+
+
+def test_demo_backtest_links_to_strategy(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    exp_dir = tmp_path / exp_id
+    strat = json.loads((exp_dir / "generated_strategy.json").read_text())
+    bt = json.loads((exp_dir / "backtest_result.json").read_text())
+    assert bt["strategy_id"] == strat["id"]
+
+
+def test_demo_scorecard_links_to_backtest(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    exp_dir = tmp_path / exp_id
+    bt = json.loads((exp_dir / "backtest_result.json").read_text())
+    sc = json.loads((exp_dir / "scorecard.json").read_text())
+    assert sc["backtest_result_id"] == bt["id"]
+
+
+def test_demo_appears_in_list(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    list_result = cli("list", experiments_dir=tmp_path)
+    assert exp_id in list_result.stdout
+
+
+def test_demo_show_returns_completed_experiment(tmp_path):
+    _, exp_id = _run_demo(tmp_path)
+    show_result = cli("show", exp_id, experiments_dir=tmp_path)
+    assert show_result.returncode == 0
+    data = json.loads(show_result.stdout)
+    assert data["status"] == "completed"
+    assert data["passed"] is True

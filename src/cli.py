@@ -13,9 +13,28 @@ Commands:
 import argparse
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 from src.agents import ExperimentManager
+from src.core.enums import (
+    ConfidenceLevel,
+    DataFrequency,
+    GenerationMethod,
+    HypothesisStatus,
+    OverfittingRisk,
+    SourceType,
+    ValidationStatus,
+)
+from src.core.models import (
+    BacktestResult,
+    GeneratedStrategy,
+    Hypothesis,
+    ResearchNote,
+    Scorecard,
+    SignalDefinition,
+    StrategySpec,
+)
 from src.database import ExperimentStore
 
 
@@ -74,6 +93,12 @@ def build_parser() -> argparse.ArgumentParser:
     show_p = subparsers.add_parser("show", help="Display experiment metadata as JSON")
     show_p.add_argument("experiment_id", help="UUID of the experiment to display")
 
+    # demo-experiment
+    subparsers.add_parser(
+        "demo-experiment",
+        help="Run a full-lifecycle demo experiment (offline, deterministic)",
+    )
+
     # help (explicit subcommand — same as --help but friendlier)
     subparsers.add_parser("help", help="Show this help message and exit")
 
@@ -129,6 +154,203 @@ def cmd_show(args: argparse.Namespace, manager: ExperimentManager) -> int:
 
 
 # ---------------------------------------------------------------------------
+# demo-experiment — full offline lifecycle
+# ---------------------------------------------------------------------------
+
+
+def cmd_demo_experiment(args: argparse.Namespace, manager: ExperimentManager) -> int:
+    """Build every pipeline object with placeholder data and run the full lifecycle."""
+
+    # 1. ResearchNote --------------------------------------------------------
+    note = ResearchNote(
+        source_type=SourceType.MANUAL,
+        source_ref="manual:sma-crossover-academic-review",
+        title="Simple Moving Average Crossover: Literature Review",
+        summary=(
+            "A review of SMA crossover strategies on US large-cap equities. "
+            "The 50/200-day golden-cross signal has documented positive alpha "
+            "over full market cycles in several peer-reviewed studies, though "
+            "efficacy diminishes post-2010 in highly liquid markets."
+        ),
+        key_hypotheses=[
+            "Golden cross predicts positive momentum over a 12-month horizon.",
+            "Signal degrades in low-volatility, trending regimes.",
+        ],
+        signals=["50-day SMA", "200-day SMA"],
+        asset_class="US Equities",
+        frequency=DataFrequency.DAILY,
+        tags=["sma", "momentum", "crossover", "demo"],
+    )
+
+    # 2. Hypothesis ----------------------------------------------------------
+    hyp = Hypothesis(
+        thesis=(
+            "A 50/200-day SMA crossover generates positive alpha on US "
+            "large-cap equities when applied to SPY over a full market cycle."
+        ),
+        expected_edge=(
+            "Trend-following momentum captures sustained directional moves "
+            "after major market regime changes, reducing exposure during "
+            "prolonged bear markets."
+        ),
+        null_hypothesis=(
+            "The 50/200-day crossover produces returns statistically "
+            "indistinguishable from buy-and-hold SPY after transaction costs."
+        ),
+        signal_description=(
+            "Buy when the 50-day SMA crosses above the 200-day SMA "
+            "(golden cross). Sell when it crosses below (death cross). "
+            "100% long SPY or flat; no shorting."
+        ),
+        asset_class="US Equities",
+        frequency=DataFrequency.DAILY,
+        confidence_prior=ConfidenceLevel.MEDIUM,
+        status=HypothesisStatus.ACTIVE,
+        source_note_ids=[note.id],
+    )
+
+    # 3. StrategySpec --------------------------------------------------------
+    spec = StrategySpec(
+        hypothesis_id=hyp.id,
+        name="sma-crossover-50-200-v1",
+        description=(
+            "50/200-day SMA crossover on SPY. "
+            "In-sample: 2010–2018. Out-of-sample: 2019–2023."
+        ),
+        universe=["SPY"],
+        in_sample_start=date(2010, 1, 4),
+        in_sample_end=date(2018, 12, 31),
+        out_of_sample_start=date(2019, 1, 2),
+        out_of_sample_end=date(2023, 12, 29),
+        entry_rules=(
+            "Go long SPY when the 50-day SMA crosses above the 200-day SMA. "
+            "Evaluate signal at market close; execute at next open."
+        ),
+        exit_rules=(
+            "Exit long when the 50-day SMA crosses below the 200-day SMA. "
+            "Evaluate signal at market close; execute at next open."
+        ),
+        position_sizing="100% of portfolio allocated to SPY when in position; 0% (cash) when flat.",
+        max_position_pct=1.0,
+        data_frequency=DataFrequency.DAILY,
+        benchmark="SPY",
+        stop_loss_pct=-0.12,
+        rebalance_frequency="event-driven",
+        signals=[
+            SignalDefinition(name="sma_50", description="50-day simple moving average of close", lookback=50),
+            SignalDefinition(name="sma_200", description="200-day simple moving average of close", lookback=200),
+        ],
+    )
+
+    # 4. GeneratedStrategy ---------------------------------------------------
+    strategy = GeneratedStrategy(
+        spec_id=spec.id,
+        code_path="strategies/sma_crossover_50_200_v1.py",
+        code_hash="demo_placeholder_sha256_not_a_real_hash_phase1e",
+        generation_method=GenerationMethod.MANUAL,
+        validation_status=ValidationStatus.PASSED,
+    )
+
+    # 5. BacktestResult — realistic but entirely fake metrics ----------------
+    result = BacktestResult(
+        strategy_id=strategy.id,
+        spec_id=spec.id,
+        data_source="local:data/raw/spy_daily.csv",
+        data_hash="demo_placeholder_data_hash_not_real_phase1e",
+        date_range_start=date(2010, 1, 4),
+        date_range_end=date(2023, 12, 29),
+        universe_realized=["SPY"],
+        benchmark="SPY",
+        slippage_bps=5.0,
+        commission_per_trade=1.0,
+        equity_curve_path="results/sma50_200_equity_curve.csv",
+        trade_log_path="results/sma50_200_trade_log.csv",
+        total_return=1.87,
+        annualized_return=0.088,
+        benchmark_return=1.41,
+        alpha=0.029,
+        sharpe_ratio=0.81,
+        sortino_ratio=1.12,
+        calmar_ratio=0.39,
+        max_drawdown=-0.248,
+        max_drawdown_duration_days=328,
+        win_rate=0.57,
+        profit_factor=1.41,
+        num_trades=20,
+    )
+
+    # 6. Scorecard -----------------------------------------------------------
+    scorecard = Scorecard(
+        backtest_result_id=result.id,
+        thresholds_config_path="configs/scoring_thresholds_v1.yaml",
+        metric_scores={
+            "sharpe_ratio": 0.71,
+            "max_drawdown": 0.63,
+            "win_rate": 0.67,
+            "alpha": 0.73,
+            "oos_degradation": 0.78,
+        },
+        aggregate_score=0.70,
+        passed=True,
+        failure_reasons=[],
+        in_sample_sharpe=0.94,
+        out_of_sample_sharpe=0.81,
+        oos_degradation_pct=13.8,
+        overfitting_risk=OverfittingRisk.LOW,
+        notes="Demo scorecard. Metrics are illustrative, not from a real backtest.",
+    )
+
+    # 7. Experiment lifecycle via ExperimentManager --------------------------
+    exp = manager.create_experiment(
+        name="sma-crossover-50-200-v1",
+        hypothesis_id=hyp.id,
+        spec_id=spec.id,
+        tags=["demo", "sma", "momentum", "phase-1e"],
+        notes="Phase 1E full-lifecycle demonstration. No real market data or trading.",
+    )
+
+    manager.attach_research_note(exp.id, note)
+    manager.attach_hypothesis(exp.id, hyp)
+    manager.attach_strategy_spec(exp.id, spec)
+    manager.attach_generated_strategy(exp.id, strategy)
+    manager.attach_backtest_result(exp.id, result)
+    manager.attach_scorecard(exp.id, scorecard)
+
+    exp = manager.finalize_experiment(
+        exp.id,
+        notes="All pipeline stages completed. Demo lifecycle verified end-to-end.",
+        next_steps=(
+            "Replace placeholder data with real OHLCV data. "
+            "Replace code_hash with a real SHA-256 of generated strategy code."
+        ),
+    )
+
+    # 8. Save companion artifacts alongside metadata.json --------------------
+    exp_dir = Path(args.experiments_dir) / exp.id
+    artifacts = {
+        "research_note.json": note.to_dict(),
+        "hypothesis.json": hyp.to_dict(),
+        "strategy_spec.json": spec.to_dict(),
+        "generated_strategy.json": strategy.to_dict(),
+        "backtest_result.json": result.to_dict(),
+        "scorecard.json": scorecard.to_dict(),
+    }
+    for filename, payload in artifacts.items():
+        (exp_dir / filename).write_text(json.dumps(payload, indent=2))
+
+    # Output -----------------------------------------------------------------
+    storage_path = exp_dir / "metadata.json"
+    print("Manual demo experiment created successfully")
+    print()
+    print(f"Experiment ID:   {exp.id}")
+    print(f"Status:          {exp.status.value}")
+    print(f"Passed:          {exp.passed}")
+    print()
+    print(f"Storage Path:    {storage_path}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -150,6 +372,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_list(manager)
     if args.command == "show":
         return cmd_show(args, manager)
+    if args.command == "demo-experiment":
+        return cmd_demo_experiment(args, manager)
 
     parser.print_help()
     return 0
