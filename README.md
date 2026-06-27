@@ -31,6 +31,26 @@ All pipeline objects are defined as typed Python dataclasses in `src/core/`. Eac
 
 See [docs/system-design.md](docs/system-design.md) for full field definitions and design rationale.
 
+### Experiment Storage
+
+`ExperimentStore` (`src/database/experiment_store.py`) persists each `Experiment` to disk as JSON:
+
+```
+experiments/
+    <experiment_id>/
+        metadata.json
+```
+
+```python
+from src.database import ExperimentStore
+
+store = ExperimentStore(base_dir="experiments")
+store.save_experiment(experiment)          # -> Path
+store.load_experiment(experiment_id)       # -> dict
+store.list_experiments()                   # -> list[str]
+store.experiment_exists(experiment_id)     # -> bool
+```
+
 ---
 
 ## Planned Modules
