@@ -177,6 +177,59 @@ black src tests
 
 ---
 
+## Quick Start
+
+After setup, the CLI is available as `python -m src.cli`.
+
+**Create an experiment**
+
+```bash
+python -m src.cli create
+# Experiment created successfully
+#
+# Experiment ID:   a1b2c3d4-...
+# Storage Path:    experiments/a1b2c3d4-.../metadata.json
+
+python -m src.cli create --name "sma-crossover-v1"
+```
+
+**List all experiments**
+
+```bash
+python -m src.cli list
+# 2 experiment(s) found:
+#
+#   a1b2c3d4-...
+#   e5f6a7b8-...
+```
+
+**Inspect an experiment**
+
+```bash
+python -m src.cli show a1b2c3d4-...
+# {
+#   "id": "a1b2c3d4-...",
+#   "name": "sma-crossover-v1",
+#   "status": "running",
+#   ...
+# }
+```
+
+**Run the demo script**
+
+```bash
+bash scripts/demo.sh
+```
+
+**Available options**
+
+```
+python -m src.cli --help
+python -m src.cli --experiments-dir /custom/path list
+```
+
+---
+
 ## Documentation
 
 - [System Design](docs/system-design.md) — Core pipeline, data models, and design principles
