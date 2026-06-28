@@ -684,14 +684,16 @@ Verify with:
 | Step | Detail |
 |---|---|
 | Read | `data/cache/daily/SPY.parquet` (from local cache) |
-| Convert | OHLCV → LEAN CSV format (prices × 10,000, timestamps in ms since epoch) |
+| Convert | OHLCV → LEAN CSV format (date as "yyyyMMdd HH:mm", prices × 10,000) |
 | Write | `lean-workspace/data/equity/usa/daily/spy.zip` |
 
 **LEAN daily equity CSV format** (inside the ZIP, no header):
 ```
-{ms_since_epoch},{open×10000},{high×10000},{low×10000},{close×10000},{volume}
-1420416000000,2040000,2060000,2020000,2050000,60000000
+{yyyyMMdd HH:mm},{open×10000},{high×10000},{low×10000},{close×10000},{volume}
+20150105 00:00,2040000,2060000,2020000,2050000,60000000
 ```
+
+Date format is `DateFormat.TwelveCharacter` from LEAN's `Global.cs`, parsed by `TradeBar.Reader()` via `DateTime.ParseExact`.
 
 **Options**
 
@@ -730,6 +732,236 @@ df = pd.read_parquet("data/cache/daily/SPY.parquet")
 converter = LeanConverter()
 output = converter.convert_daily_equity(df, "SPY", Path("lean-workspace"))
 # → lean-workspace/data/equity/usa/daily/spy.zip
+```
+
+---
+
+### `score-backtest` — Score a BacktestExecutionResult (Phase 5A)
+
+```bash
+python -m src.cli score-backtest lean-workspace/output/execution_result.json \
+    --benchmark-symbol SPY \
+    --benchmark-return 46.2
+```
+
+```
+Scoring Result — MySmaStrategy
+
+Score:   71.3 / 100
+Result:  PASS
+
+Benchmark Return:        +46.20%  (SPY)
+Strategy Return:         +62.50%
+Excess Return:           +16.30%
+Outperformed Benchmark:  True
+
+Component Scores:
+  CAGR                    19.2
+  Sharpe Ratio            17.6
+  Max Drawdown            12.0
+  Benchmark Excess        20.0
+  Trade Count             10.0
+
+Warnings (1):
+  • CAGR below 3%: 2.80%
+```
+
+`score-backtest` converts the execution result JSON saved by `run-backtest` into a numeric 0–100 score with component breakdown, pass/fail decision, and benchmark comparison.
+
+**Score breakdown (100 pts max with benchmark, 90 pts max without):**
+
+| Component | Max Pts | Penalised when |
+|---|---|---|
+| CAGR | 25 | Below 0–2% range |
+| Sharpe Ratio | 25 | Below 0 (hard fail: < 0.50) |
+| Max Drawdown | 20 | Above 5% (hard fail: > 30%) |
+| Benchmark Excess | 20 | Strategy underperforms benchmark |
+| Trade Count | 10 | Fewer than 20 trades |
+
+**Hard failures** (score ignored, always `FAIL`):
+- Zero trades executed
+- Sharpe ratio < 0.50
+- Max drawdown > 30%
+- Required metric missing from result
+
+**Pass condition:** no hard failures AND score ≥ 50.
+
+**Options**
+
+```bash
+python -m src.cli score-backtest RESULT_JSON \
+    --benchmark-symbol SPY \      # benchmark ticker for labelling (default: SPY)
+    --benchmark-return 46.2 \     # benchmark total return % (optional)
+    --spec-path strategy.json \   # auto-compute benchmark return from cache
+    --cache-dir data/cache        # parquet cache root (default: data/cache/)
+```
+
+When `--spec-path` is provided and `--benchmark-return` is omitted, the scorer reads the cached benchmark parquet and computes the benchmark return over the spec's full date range.
+
+**Programmatic access**
+
+```python
+from src.backtesting.results import BacktestExecutionResult
+from src.scoring import ScoringEngine, compute_benchmark_return
+
+result = BacktestExecutionResult.from_dict(json.loads(result_path.read_text()))
+
+benchmark_return = compute_benchmark_return(
+    symbol="SPY",
+    cache_dir="data/cache",
+    start_date="2015-01-05",
+    end_date="2022-12-30",
+)
+
+engine = ScoringEngine()
+sr = engine.score(result, benchmark_symbol="SPY", benchmark_return_pct=benchmark_return)
+
+print(f"Score:              {sr.score:.1f}")
+print(f"Passed:             {sr.passed}")
+print(f"Excess return:      {sr.excess_return_pct:+.2f}%")
+print(f"Outperformed SPY:   {sr.outperformed_benchmark}")
+```
+
+**Full pipeline** (fetch → convert → backtest → score):
+
+```bash
+# 1. Download benchmark and strategy data
+python -m src.cli fetch-data SPY --start 2015-01-05 --end 2022-12-30
+
+# 2. Convert to LEAN format
+python -m src.cli convert-data SPY --workspace-dir lean-workspace
+
+# 3. Run the backtest (requires Docker + lean CLI)
+python -m src.cli run-backtest examples/specs/spy_momentum_demo.json
+#   → writes lean-workspace/output/<project>/execution_result.json
+
+# 4. Score the result
+python -m src.cli score-backtest lean-workspace/output/.../execution_result.json \
+    --spec-path examples/specs/spy_momentum_demo.json
+```
+
+---
+
+### `analyze-backtest` — Rule-based analysis report (Phase 5B)
+
+```bash
+python -m src.cli analyze-backtest lean-workspace/output/execution_result.json \
+    --spec-path examples/specs/spy_momentum_demo.json \
+    --benchmark-return 46.2 \
+    --output analysis_report.json
+```
+
+```
+Analysis Report — MySmaStrategy
+
+Executive Summary:
+  MySmaStrategy is a strong candidate with a score of 71/100.
+  The strategy produced a CAGR of 8.0% with a Sharpe ratio of 1.20 and a maximum drawdown of 15.0%.
+  It outperformed SPY by 16.3%.
+
+Overall Assessment: STRONG
+Confidence Score:   0.90
+
+Strengths (4):
+  • Strong overall score: 71/100
+  • Acceptable risk-adjusted returns (Sharpe: 1.20)
+  • Positive compounding annual return (8.0%)
+  • Outperformed SPY by 16.3%
+
+Risk Assessment:
+  Risk level: MODERATE. Maximum drawdown of 15.0% is within acceptable bounds but could be improved. Sharpe ratio of 1.20 reflects adequate return-per-unit-risk.
+
+Benchmark Assessment:
+  Strategy outperformed SPY by 16.3%, indicating positive alpha over buy-and-hold.
+
+Suggested Improvements (1):
+  1. Refine entry timing or add signal filters to reduce false signals and improve the Sharpe ratio.
+```
+
+**What the analysis agent does:**
+
+The `AnalysisAgent` converts a `(StrategySpec, BacktestExecutionResult, ScoringResult)` triple into a structured `AnalysisReport` with six human-readable sections:
+
+| Section | Content |
+|---|---|
+| Executive Summary | 2–3 sentence summary of overall quality, key metrics, and benchmark result |
+| Overall Assessment | One of: strong / acceptable / marginal / weak |
+| Strengths | Positive attributes that passed rule thresholds |
+| Weaknesses | Issues that failed rule thresholds (Sharpe, drawdown, trade count, etc.) |
+| Risk Assessment | Narrative covering drawdown severity and Sharpe quality |
+| Benchmark Assessment | Whether the strategy added alpha over buy-and-hold |
+| Suggested Improvements | Ordered, actionable recommendations keyed to specific failures |
+
+**Why it is deterministic for now:**
+
+The Phase 5B agent applies pure rule thresholds — no randomness, no LLM calls, no online lookups. Calling `analyze()` twice with identical inputs returns identical text (only `id` and `generated_at` change). This makes it easy to test, diff, and audit. An LLM-based analysis layer (Phase 6) will build on top of this: the `AnalysisReport` will serve as a structured brief that a Claude/Gemini call can enrich with domain-specific insights.
+
+**Confidence score logic:**
+
+| Trade count | Confidence |
+|---|---|
+| 0 | 0.00 |
+| 1–4 | 0.20 |
+| 5–9 | 0.40 |
+| 10–19 | 0.60 |
+| 20–29 | 0.75 |
+| ≥ 30 | 0.90 |
+
+Missing required metrics reduce confidence to 0.10 regardless of trade count.
+
+**Options**
+
+```bash
+python -m src.cli analyze-backtest RESULT_JSON \
+    --spec-path PATH \        # StrategySpec JSON (strategy name + benchmark)
+    --score-json PATH \        # pre-computed ScoringResult JSON (optional)
+    --benchmark-return 46.2 \  # benchmark total return % (optional)
+    --benchmark-symbol SPY \   # benchmark ticker (default: SPY)
+    --cache-dir data/cache \   # parquet cache root (default: data/cache/)
+    --output report.json       # save AnalysisReport JSON (optional)
+```
+
+**Full pipeline** (fetch → convert → backtest → score → analyse):
+
+```bash
+# 1. Download benchmark and strategy data
+python -m src.cli fetch-data SPY --start 2015-01-05 --end 2022-12-30
+
+# 2. Convert to LEAN format
+python -m src.cli convert-data SPY --workspace-dir lean-workspace
+
+# 3. Run the backtest (requires Docker + lean CLI)
+python -m src.cli run-backtest examples/specs/spy_momentum_demo.json
+#   → writes lean-workspace/output/<project>/execution_result.json
+
+# 4. Score the result
+python -m src.cli score-backtest lean-workspace/output/.../execution_result.json \
+    --spec-path examples/specs/spy_momentum_demo.json
+
+# 5. Analyse the result (rule-based; no LLM required)
+python -m src.cli analyze-backtest lean-workspace/output/.../execution_result.json \
+    --spec-path examples/specs/spy_momentum_demo.json \
+    --output analysis_report.json
+```
+
+**Programmatic access**
+
+```python
+from src.analysis import AnalysisAgent
+from src.backtesting.results import BacktestExecutionResult
+from src.scoring import ScoringEngine
+
+execution_result = BacktestExecutionResult.from_dict(json.loads(result_path.read_text()))
+scoring_result = ScoringEngine().score(execution_result, benchmark_return_pct=46.2)
+report = AnalysisAgent().analyze(spec, execution_result, scoring_result)
+
+print(report.executive_summary)
+print(report.overall_assessment)   # "strong" | "acceptable" | "marginal" | "weak"
+print(report.confidence_score)     # 0.0–1.0
+print(report.suggested_improvements)
+
+# Persist
+report_path.write_text(json.dumps(report.to_dict(), indent=2))
 ```
 
 ---

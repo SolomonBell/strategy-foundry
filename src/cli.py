@@ -278,6 +278,97 @@ def build_parser() -> argparse.ArgumentParser:
         help="LEAN workspace directory; data is expected at <workspace-dir>/data/ (default: lean-workspace/)",
     )
 
+    # score-backtest
+    score_bt_p = subparsers.add_parser(
+        "score-backtest",
+        help="Score a BacktestExecutionResult JSON on a 0–100 scale",
+    )
+    score_bt_p.add_argument(
+        "result_json_path",
+        metavar="RESULT_JSON",
+        help="Path to execution_result.json produced by run-backtest",
+    )
+    score_bt_p.add_argument(
+        "--benchmark-symbol",
+        default="SPY",
+        metavar="SYMBOL",
+        help="Benchmark ticker for comparison (default: SPY)",
+    )
+    score_bt_p.add_argument(
+        "--benchmark-return",
+        type=float,
+        default=None,
+        metavar="PCT",
+        help=(
+            "Benchmark total return %% over the backtest period "
+            "(e.g. 46.0 for +46%%). "
+            "If omitted, will be computed from cache when --spec-path is provided."
+        ),
+    )
+    score_bt_p.add_argument(
+        "--spec-path",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Path to the StrategySpec JSON used for this backtest. "
+            "Required for auto-computing benchmark return from cache."
+        ),
+    )
+    score_bt_p.add_argument(
+        "--cache-dir",
+        default="data/cache",
+        metavar="DIR",
+        help="Root directory of the parquet cache (default: data/cache/)",
+    )
+
+    # analyze-backtest
+    analyze_bt_p = subparsers.add_parser(
+        "analyze-backtest",
+        help="Generate a rule-based analysis report from a BacktestExecutionResult JSON",
+    )
+    analyze_bt_p.add_argument(
+        "result_json_path",
+        metavar="RESULT_JSON",
+        help="Path to execution_result.json produced by run-backtest",
+    )
+    analyze_bt_p.add_argument(
+        "--spec-path",
+        default=None,
+        metavar="PATH",
+        help="Path to the StrategySpec JSON (provides strategy name and benchmark info)",
+    )
+    analyze_bt_p.add_argument(
+        "--score-json",
+        default=None,
+        metavar="PATH",
+        help="Path to a pre-computed ScoringResult JSON (skips re-scoring)",
+    )
+    analyze_bt_p.add_argument(
+        "--benchmark-return",
+        type=float,
+        default=None,
+        metavar="PCT",
+        help="Benchmark total return %% over the backtest period (e.g. 46.0 for +46%%)",
+    )
+    analyze_bt_p.add_argument(
+        "--benchmark-symbol",
+        default="SPY",
+        metavar="SYMBOL",
+        help="Benchmark ticker for comparison (default: SPY)",
+    )
+    analyze_bt_p.add_argument(
+        "--cache-dir",
+        default="data/cache",
+        metavar="DIR",
+        help="Root directory of the parquet cache (default: data/cache/)",
+    )
+    analyze_bt_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="Write the AnalysisReport JSON to FILE",
+    )
+
     # env-check
     subparsers.add_parser(
         "env-check",
@@ -839,6 +930,13 @@ def cmd_run_backtest(args: argparse.Namespace) -> int:
         return 1
 
     result = engine.collect_results()
+
+    # Persist execution result JSON alongside LEAN artifacts
+    output_dir = getattr(engine, "_output_dir", None)
+    if output_dir is not None:
+        exec_result_path = Path(output_dir) / "execution_result.json"
+        exec_result_path.write_text(json.dumps(result.to_dict(), indent=2))
+
     engine.cleanup()
 
     # Print result summary
@@ -1079,6 +1177,250 @@ def cmd_data_check(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# score-backtest
+# ---------------------------------------------------------------------------
+
+
+def cmd_score_backtest(args: argparse.Namespace) -> int:
+    """Load an execution_result.json and score it on a 0–100 scale."""
+    from src.backtesting.results import BacktestExecutionResult
+    from src.scoring import ScoringEngine, compute_benchmark_return
+
+    # Load result JSON
+    result_path = Path(args.result_json_path)
+    if not result_path.exists():
+        print(f"Error: File not found — {result_path}", file=sys.stderr)
+        return 1
+    try:
+        data = json.loads(result_path.read_text())
+        execution_result = BacktestExecutionResult.from_dict(data)
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to parse result JSON — {exc}", file=sys.stderr)
+        return 1
+
+    # Resolve benchmark return
+    benchmark_return_pct = args.benchmark_return
+
+    if benchmark_return_pct is None and args.spec_path is not None:
+        spec_file = Path(args.spec_path)
+        if spec_file.exists():
+            try:
+                spec = load_strategy_spec(spec_file)
+                benchmark_return_pct = compute_benchmark_return(
+                    symbol=args.benchmark_symbol,
+                    cache_dir=args.cache_dir,
+                    start_date=spec.in_sample_start,
+                    end_date=spec.out_of_sample_end,
+                )
+                if benchmark_return_pct is None:
+                    print(
+                        f"Warning: No cached data for {args.benchmark_symbol}; "
+                        "benchmark comparison skipped.",
+                        file=sys.stderr,
+                    )
+            except Exception as exc:
+                print(
+                    f"Warning: Could not compute benchmark return — {exc}",
+                    file=sys.stderr,
+                )
+
+    # Score
+    engine = ScoringEngine()
+    sr = engine.score(
+        execution_result,
+        benchmark_symbol=args.benchmark_symbol,
+        benchmark_return_pct=benchmark_return_pct,
+    )
+
+    # Display
+    status_label = "PASS" if sr.passed else "FAIL"
+    print(f"Scoring Result — {execution_result.strategy_name}")
+    print()
+    print(f"Score:   {sr.score:.1f} / 100")
+    print(f"Result:  {status_label}")
+    print()
+
+    # Benchmark comparison block
+    if sr.benchmark_return_pct is not None:
+        print(f"Benchmark Return:        {sr.benchmark_return_pct:+.2f}%  ({sr.benchmark_symbol})")
+    else:
+        print(f"Benchmark Return:        N/A  ({sr.benchmark_symbol or 'none'})")
+
+    strat_ret = sr.strategy_return_pct
+    print(f"Strategy Return:         {strat_ret:+.2f}%" if strat_ret is not None else "Strategy Return:         N/A")
+
+    exc_ret = sr.excess_return_pct
+    print(f"Excess Return:           {exc_ret:+.2f}%" if exc_ret is not None else "Excess Return:           N/A")
+
+    if sr.outperformed_benchmark is not None:
+        print(f"Outperformed Benchmark:  {sr.outperformed_benchmark}")
+    else:
+        print("Outperformed Benchmark:  N/A")
+
+    print()
+
+    # Component scores
+    comp_labels = {
+        "cagr":             "CAGR",
+        "sharpe":           "Sharpe Ratio",
+        "drawdown":         "Max Drawdown",
+        "benchmark_excess": "Benchmark Excess",
+        "trade_count":      "Trade Count",
+    }
+    print("Component Scores:")
+    for key, label in comp_labels.items():
+        pts = sr.metric_scores.get(key, 0.0)
+        print(f"  {label:<22}  {pts:.1f}")
+    print()
+
+    if sr.failure_reasons:
+        print(f"Failures ({len(sr.failure_reasons)}):")
+        for reason in sr.failure_reasons:
+            print(f"  • {reason}")
+        print()
+
+    if sr.warnings:
+        print(f"Warnings ({len(sr.warnings)}):")
+        for warn in sr.warnings:
+            print(f"  • {warn}")
+        print()
+
+    return 0 if sr.passed else 1
+
+
+# ---------------------------------------------------------------------------
+# analyze-backtest
+# ---------------------------------------------------------------------------
+
+
+def cmd_analyze_backtest(args: argparse.Namespace) -> int:
+    """Generate a rule-based analysis report for a BacktestExecutionResult."""
+    from src.analysis import AnalysisAgent
+    from src.backtesting.results import BacktestExecutionResult
+    from src.scoring import ScoringEngine, compute_benchmark_return
+    from src.scoring.score_engine import ScoringResult
+
+    # --- Load execution result ---
+    result_path = Path(args.result_json_path)
+    if not result_path.exists():
+        print(f"Error: File not found — {result_path}", file=sys.stderr)
+        return 1
+    try:
+        execution_result = BacktestExecutionResult.from_dict(
+            json.loads(result_path.read_text())
+        )
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to parse result JSON — {exc}", file=sys.stderr)
+        return 1
+
+    # --- Load spec (optional) ---
+    spec = None
+    if args.spec_path is not None:
+        spec_file = Path(args.spec_path)
+        if not spec_file.exists():
+            print(f"Error: Spec file not found — {spec_file}", file=sys.stderr)
+            return 1
+        try:
+            spec = load_strategy_spec(spec_file)
+        except (KeyError, ValueError) as exc:
+            print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+            return 1
+
+    # --- Resolve benchmark return ---
+    benchmark_return_pct = args.benchmark_return
+    if benchmark_return_pct is None and spec is not None:
+        benchmark_return_pct = compute_benchmark_return(
+            symbol=args.benchmark_symbol,
+            cache_dir=args.cache_dir,
+            start_date=spec.in_sample_start,
+            end_date=spec.out_of_sample_end,
+        )
+        if benchmark_return_pct is None:
+            print(
+                f"Warning: No cached data for {args.benchmark_symbol}; "
+                "benchmark comparison skipped.",
+                file=sys.stderr,
+            )
+
+    # --- Scoring result ---
+    if args.score_json is not None:
+        score_file = Path(args.score_json)
+        if not score_file.exists():
+            print(f"Error: Score JSON not found — {score_file}", file=sys.stderr)
+            return 1
+        try:
+            scoring_result = ScoringResult.from_dict(json.loads(score_file.read_text()))
+        except (KeyError, ValueError) as exc:
+            print(f"Error: Failed to parse score JSON — {exc}", file=sys.stderr)
+            return 1
+    else:
+        scoring_result = ScoringEngine().score(
+            execution_result,
+            benchmark_symbol=args.benchmark_symbol,
+            benchmark_return_pct=benchmark_return_pct,
+        )
+
+    # --- Analyse ---
+    report = AnalysisAgent().analyze(spec, execution_result, scoring_result)
+
+    # --- Print ---
+    print(f"Analysis Report — {report.strategy_name}")
+    print()
+
+    print("Executive Summary:")
+    for line in report.executive_summary.split(". "):
+        line = line.strip()
+        if line:
+            print(f"  {line}{'.' if not line.endswith('.') else ''}")
+    print()
+
+    print(f"Overall Assessment: {report.overall_assessment.upper()}")
+    print(f"Confidence Score:   {report.confidence_score:.2f}")
+    print()
+
+    if report.strengths:
+        print(f"Strengths ({len(report.strengths)}):")
+        for s in report.strengths:
+            print(f"  • {s}")
+        print()
+
+    if report.weaknesses:
+        print(f"Weaknesses ({len(report.weaknesses)}):")
+        for w in report.weaknesses:
+            print(f"  • {w}")
+        print()
+
+    print("Risk Assessment:")
+    print(f"  {report.risk_assessment}")
+    print()
+
+    print("Benchmark Assessment:")
+    print(f"  {report.benchmark_assessment}")
+    print()
+
+    if report.suggested_improvements:
+        print(f"Suggested Improvements ({len(report.suggested_improvements)}):")
+        for i, imp in enumerate(report.suggested_improvements, 1):
+            print(f"  {i}. {imp}")
+        print()
+
+    if report.warnings:
+        print(f"Warnings ({len(report.warnings)}):")
+        for w in report.warnings:
+            print(f"  • {w}")
+        print()
+
+    # --- Save ---
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report.to_dict(), indent=2))
+        print(f"Report saved: {out_path}")
+
+    return 0 if scoring_result.passed else 1
+
+
+# ---------------------------------------------------------------------------
 # env-check
 # ---------------------------------------------------------------------------
 
@@ -1166,6 +1508,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_convert_data(args)
     if args.command == "data-check":
         return cmd_data_check(args)
+    if args.command == "score-backtest":
+        return cmd_score_backtest(args)
+    if args.command == "analyze-backtest":
+        return cmd_analyze_backtest(args)
     if args.command == "env-check":
         return cmd_env_check()
 
