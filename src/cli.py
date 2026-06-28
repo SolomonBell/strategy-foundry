@@ -41,6 +41,7 @@ from src.compiler import CompilationError, StrategyCompiler
 from src.environment import CheckStatus, run_all_checks
 from src.database import ExperimentStore
 from src.generators import available_targets, get_generator
+from src.generators.lean import LeanProjectGenerator, write_lean_project
 from src.strategies import StrategySpecValidator, load_strategy_spec
 
 
@@ -143,6 +144,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="FILE",
         help="Write generated code to FILE instead of stdout",
+    )
+
+    # generate-lean-project
+    gen_lean_p = subparsers.add_parser(
+        "generate-lean-project",
+        help="Generate a complete LEAN project folder from a StrategySpec JSON file",
+    )
+    gen_lean_p.add_argument(
+        "spec_path", metavar="PATH", help="Path to the StrategySpec JSON file"
+    )
+    gen_lean_p.add_argument(
+        "--output-dir",
+        default="generated/lean",
+        metavar="DIR",
+        help="Base directory for generated LEAN projects (default: generated/lean)",
     )
 
     # backtest-engines
@@ -571,6 +587,54 @@ def cmd_compile_spec(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# generate-lean-project
+# ---------------------------------------------------------------------------
+
+
+def cmd_generate_lean_project(args: argparse.Namespace) -> int:
+    path = Path(args.spec_path)
+    try:
+        spec = load_strategy_spec(path)
+    except FileNotFoundError:
+        print(f"Error: File not found — {path}", file=sys.stderr)
+        return 1
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        ir = StrategyCompiler().compile(spec)
+    except CompilationError as exc:
+        print("Compilation failed\n", file=sys.stderr)
+        for err in exc.errors:
+            print(f"  • {err}", file=sys.stderr)
+        return 1
+
+    generator = LeanProjectGenerator()
+    gc = generator.generate(ir)
+
+    if gc.warnings:
+        for warn in gc.warnings:
+            print(f"Warning: {warn}", file=sys.stderr)
+
+    base_dir = Path(args.output_dir)
+    project_dir = write_lean_project(ir, gc, base_dir)
+
+    print("LEAN project generated successfully")
+    print()
+    print(f"Project Path:    {project_dir}")
+    print(f"Algorithm File:  {project_dir / 'main.py'}")
+    print(f"Config File:     {project_dir / 'config.json'}")
+    print(f"IR Snapshot:     {project_dir / 'strategy_ir.json'}")
+    print()
+    print(
+        "Next step: install lean-cli and run 'lean backtest' inside the project directory."
+    )
+    print("Note: This project is not executable until connected to a LEAN engine (Phase 3B).")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # backtest-engines
 # ---------------------------------------------------------------------------
 
@@ -668,6 +732,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_compile_spec(args)
     if args.command == "generate-code":
         return cmd_generate_code(args)
+    if args.command == "generate-lean-project":
+        return cmd_generate_lean_project(args)
     if args.command == "backtest-engines":
         return cmd_backtest_engines()
     if args.command == "env-check":

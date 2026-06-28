@@ -1,0 +1,785 @@
+"""Tests for src/generators/lean.py — LeanProjectGenerator and write_lean_project."""
+
+import ast
+import json
+import subprocess
+import sys
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from src.compiler.ir import RiskManagementIR, SignalIR, StrategyIR
+from src.generators import GeneratedCode, LeanProjectGenerator, available_targets
+from src.generators.lean import (
+    _build_config_json,
+    _build_lean_code,
+    _detect_sma_signals,
+    _resolution_from_frequency,
+    _to_algorithm_name,
+    write_lean_project,
+)
+
+EXAMPLE_SPEC_PATH = Path(__file__).parent.parent / "examples" / "specs" / "spy_momentum_demo.json"
+
+
+# ---------------------------------------------------------------------------
+# Shared fixtures
+# ---------------------------------------------------------------------------
+
+
+def _make_ir(**overrides) -> StrategyIR:
+    defaults = dict(
+        spec_id="spec-abc-123",
+        spec_name="test-strategy-v1",
+        spec_version=1,
+        hypothesis_id="hyp-xyz-456",
+        compiled_at=datetime(2026, 6, 27, 12, 0, 0, tzinfo=timezone.utc),
+        symbols=["SPY"],
+        benchmark="SPY",
+        frequency="daily",
+        signals=[
+            SignalIR(name="sma_50", lookback=50, description="50-day SMA"),
+            SignalIR(name="sma_200", lookback=200, description="200-day SMA"),
+        ],
+        entry_conditions=["Golden cross: buy when fast > slow"],
+        exit_conditions=["Death cross: sell when fast < slow"],
+        position_sizing_type="full_position",
+        position_sizing_notes="100% SPY.",
+        max_position_pct=1.0,
+        risk_management=RiskManagementIR(
+            max_position_pct=1.0,
+            stop_loss_pct=-0.08,
+            max_drawdown_cutoff=None,
+        ),
+        in_sample_start=date(2015, 1, 5),
+        in_sample_end=date(2022, 12, 30),
+        out_of_sample_start=date(2023, 1, 3),
+        out_of_sample_end=date(2024, 12, 31),
+        rebalance_frequency="event-driven",
+    )
+    defaults.update(overrides)
+    return StrategyIR(**defaults)
+
+
+def _cli(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "src.cli", *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# _to_algorithm_name
+# ---------------------------------------------------------------------------
+
+
+def test_algorithm_name_hyphenated():
+    assert _to_algorithm_name("spy-momentum-v1") == "SpyMomentumV1Algorithm"
+
+
+def test_algorithm_name_underscored():
+    assert _to_algorithm_name("sma_crossover") == "SmaCrossoverAlgorithm"
+
+
+def test_algorithm_name_mixed():
+    assert _to_algorithm_name("spy-momentum-demo-v1") == "SpyMomentumDemoV1Algorithm"
+
+
+def test_algorithm_name_single_word():
+    assert _to_algorithm_name("momentum") == "MomentumAlgorithm"
+
+
+def test_algorithm_name_ends_with_algorithm():
+    assert _to_algorithm_name("any-name").endswith("Algorithm")
+
+
+def test_algorithm_name_no_strategy_suffix():
+    assert "Strategy" not in _to_algorithm_name("test-v1")
+
+
+# ---------------------------------------------------------------------------
+# _detect_sma_signals
+# ---------------------------------------------------------------------------
+
+
+def test_detect_sma_signals_finds_sma_50():
+    sigs = [SignalIR("sma_50", 50, "50-day SMA")]
+    assert len(_detect_sma_signals(sigs)) == 1
+
+
+def test_detect_sma_signals_finds_sma_200():
+    sigs = [SignalIR("sma_200", 200, "200-day SMA")]
+    assert len(_detect_sma_signals(sigs)) == 1
+
+
+def test_detect_sma_signals_finds_both():
+    sigs = [
+        SignalIR("sma_50", 50, "50-day SMA"),
+        SignalIR("sma_200", 200, "200-day SMA"),
+    ]
+    assert len(_detect_sma_signals(sigs)) == 2
+
+
+def test_detect_sma_signals_ignores_non_sma():
+    sigs = [SignalIR("rsi_14", 14, "RSI-14")]
+    assert len(_detect_sma_signals(sigs)) == 0
+
+
+def test_detect_sma_signals_ignores_partial_match():
+    sigs = [SignalIR("sma_50_daily", 50, "daily SMA 50")]
+    assert len(_detect_sma_signals(sigs)) == 0
+
+
+def test_detect_sma_signals_ignores_no_underscore():
+    sigs = [SignalIR("sma50", 50, "50 SMA")]
+    assert len(_detect_sma_signals(sigs)) == 0
+
+
+def test_detect_sma_signals_empty():
+    assert _detect_sma_signals([]) == []
+
+
+# ---------------------------------------------------------------------------
+# _resolution_from_frequency
+# ---------------------------------------------------------------------------
+
+
+def test_resolution_daily():
+    assert _resolution_from_frequency("daily") == "Resolution.Daily"
+
+
+def test_resolution_daily_case_insensitive():
+    assert _resolution_from_frequency("Daily") == "Resolution.Daily"
+
+
+def test_resolution_minute():
+    assert _resolution_from_frequency("minute") == "Resolution.Minute"
+
+
+def test_resolution_hour():
+    assert _resolution_from_frequency("hourly") == "Resolution.Hour"
+
+
+def test_resolution_unknown_defaults_to_daily():
+    assert _resolution_from_frequency("quarterly") == "Resolution.Daily"
+
+
+# ---------------------------------------------------------------------------
+# _build_config_json
+# ---------------------------------------------------------------------------
+
+
+def test_build_config_json_language():
+    ir = _make_ir()
+    cfg = _build_config_json(ir, "TestAlgorithm")
+    assert cfg["algorithm-language"] == "Python"
+
+
+def test_build_config_json_algorithm_type():
+    ir = _make_ir()
+    cfg = _build_config_json(ir, "MyAlgorithm")
+    assert cfg["algorithm-type-name"] == "MyAlgorithm"
+
+
+def test_build_config_json_location():
+    ir = _make_ir()
+    cfg = _build_config_json(ir, "TestAlgorithm")
+    assert cfg["algorithm-location"] == "main.py"
+
+
+def test_build_config_json_description_contains_spec_name():
+    ir = _make_ir(spec_name="spy-test-v1")
+    cfg = _build_config_json(ir, "SpyTestV1Algorithm")
+    assert "spy-test-v1" in cfg["description"]
+
+
+def test_build_config_json_is_dict():
+    ir = _make_ir()
+    assert isinstance(_build_config_json(ir, "TestAlgorithm"), dict)
+
+
+def test_build_config_json_is_json_serializable():
+    ir = _make_ir()
+    raw = json.dumps(_build_config_json(ir, "TestAlgorithm"))
+    assert isinstance(raw, str)
+
+
+# ---------------------------------------------------------------------------
+# _build_lean_code — content checks
+# ---------------------------------------------------------------------------
+
+
+def test_build_lean_code_contains_class():
+    ir = _make_ir(spec_name="spy-test-v1")
+    code = _build_lean_code(ir, "SpyTestV1Algorithm")
+    assert "class SpyTestV1Algorithm(QCAlgorithm):" in code
+
+
+def test_build_lean_code_contains_algorithm_imports():
+    ir = _make_ir()
+    assert "from AlgorithmImports import *" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_contains_initialize():
+    ir = _make_ir()
+    assert "def Initialize(self)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_contains_on_data():
+    ir = _make_ir()
+    assert "def OnData(self" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_contains_set_start_date():
+    ir = _make_ir(in_sample_start=date(2015, 1, 5))
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "self.SetStartDate(2015, 1, 5)" in code
+
+
+def test_build_lean_code_contains_set_end_date():
+    ir = _make_ir(in_sample_end=date(2022, 12, 30))
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "self.SetEndDate(2022, 12, 30)" in code
+
+
+def test_build_lean_code_contains_set_cash():
+    ir = _make_ir()
+    assert "self.SetCash(100000)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_contains_add_equity():
+    ir = _make_ir(symbols=["SPY"])
+    assert 'self.AddEquity("SPY"' in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_add_equity_for_each_symbol():
+    ir = _make_ir(symbols=["SPY", "QQQ"])
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert 'self.AddEquity("SPY"' in code
+    assert 'self.AddEquity("QQQ"' in code
+
+
+def test_build_lean_code_contains_set_benchmark():
+    ir = _make_ir(benchmark="QQQ")
+    assert 'self.SetBenchmark("QQQ")' in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_contains_sma_call():
+    ir = _make_ir()
+    assert "self.SMA(" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_sma_indicator_names():
+    ir = _make_ir()
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "self.sma_50" in code
+    assert "self.sma_200" in code
+
+
+def test_build_lean_code_contains_set_holdings():
+    ir = _make_ir()
+    assert "self.SetHoldings(" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_set_holdings_uses_max_position_pct():
+    ir = _make_ir(max_position_pct=0.5)
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "self.SetHoldings(symbol, 0.5)" in code
+
+
+def test_build_lean_code_contains_liquidate():
+    ir = _make_ir()
+    assert "self.Liquidate(symbol)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_contains_is_ready():
+    ir = _make_ir()
+    assert "IsReady" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_contains_current_value():
+    ir = _make_ir()
+    assert "Current.Value" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_contains_portfolio_invested():
+    ir = _make_ir()
+    assert "Portfolio[symbol].Invested" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_entry_conditions_as_comments():
+    ir = _make_ir(entry_conditions=["Buy when golden cross"])
+    assert "# Buy when golden cross" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_exit_conditions_as_comments():
+    ir = _make_ir(exit_conditions=["Sell when death cross"])
+    assert "# Sell when death cross" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_stop_loss_placeholder_when_set():
+    ir = _make_ir(
+        risk_management=RiskManagementIR(
+            max_position_pct=1.0, stop_loss_pct=-0.12, max_drawdown_cutoff=None
+        )
+    )
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "Stop-loss" in code
+    assert "TODO" in code
+
+
+def test_build_lean_code_no_stop_loss_omitted():
+    ir = _make_ir(
+        risk_management=RiskManagementIR(
+            max_position_pct=1.0, stop_loss_pct=None, max_drawdown_cutoff=None
+        )
+    )
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "No stop-loss defined" in code
+
+
+def test_build_lean_code_spec_id_in_docstring():
+    ir = _make_ir(spec_id="my-unique-spec-id-123")
+    assert "my-unique-spec-id-123" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_no_sma_signals_has_todo():
+    ir = _make_ir(signals=[SignalIR("rsi_14", 14, "RSI")])
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "TODO" in code
+
+
+def test_build_lean_code_one_sma_signal_has_stub():
+    ir = _make_ir(signals=[SignalIR("sma_50", 50, "50-day SMA")])
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "Only one SMA signal" in code
+
+
+def test_build_lean_code_is_valid_python():
+    ir = _make_ir()
+    code = _build_lean_code(ir, "TestAlgorithm")
+    ast.parse(code)  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# LeanProjectGenerator — class API
+# ---------------------------------------------------------------------------
+
+
+def test_target_name_is_lean():
+    assert LeanProjectGenerator().target_name == "lean"
+
+
+def test_lean_in_available_targets():
+    assert "lean" in available_targets()
+
+
+def test_generate_returns_generated_code():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert isinstance(gc, GeneratedCode)
+
+
+def test_generate_target_is_lean():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert gc.target == "lean"
+
+
+def test_generate_strategy_name_matches_ir():
+    ir = _make_ir(spec_name="my-strategy-v2")
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.strategy_name == "my-strategy-v2"
+
+
+def test_generate_source_spec_id_matches_ir():
+    ir = _make_ir(spec_id="spec-id-xyz")
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.source_spec_id == "spec-id-xyz"
+
+
+def test_generate_code_is_nonempty_str():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert isinstance(gc.code, str) and len(gc.code) > 0
+
+
+def test_generate_warnings_is_list():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert isinstance(gc.warnings, list)
+
+
+def test_generate_metadata_has_algorithm_name():
+    ir = _make_ir(spec_name="spy-test-v1")
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["algorithm_name"] == "SpyTestV1Algorithm"
+
+
+def test_generate_metadata_has_has_crossover_logic_true():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert gc.metadata["has_crossover_logic"] is True
+
+
+def test_generate_metadata_has_crossover_logic_false_when_one_signal():
+    ir = _make_ir(signals=[SignalIR("sma_50", 50, "50-day SMA")])
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_crossover_logic"] is False
+
+
+def test_generate_metadata_has_sma_signal_count():
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["sma_signal_count"] == 2
+
+
+def test_generate_metadata_has_config_json():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert "config_json" in gc.metadata
+    assert isinstance(gc.metadata["config_json"], dict)
+
+
+# ---------------------------------------------------------------------------
+# LeanProjectGenerator — generated code content
+# ---------------------------------------------------------------------------
+
+
+def test_generated_code_contains_qcalgorithm():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert "QCAlgorithm" in gc.code
+
+
+def test_generated_code_contains_add_equity():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert "AddEquity" in gc.code
+
+
+def test_generated_code_contains_sma():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert "self.SMA(" in gc.code
+
+
+def test_generated_code_contains_set_holdings():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    assert "SetHoldings" in gc.code
+
+
+def test_generated_code_is_valid_python():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    ast.parse(gc.code)
+
+
+# ---------------------------------------------------------------------------
+# Determinism
+# ---------------------------------------------------------------------------
+
+
+def test_generate_deterministic_same_ir():
+    ir = _make_ir()
+    code1 = LeanProjectGenerator().generate(ir).code
+    code2 = LeanProjectGenerator().generate(ir).code
+    assert code1 == code2
+
+
+def test_generate_deterministic_to_dict_except_generated_at():
+    ir = _make_ir()
+    d1 = LeanProjectGenerator().generate(ir).to_dict()
+    d2 = LeanProjectGenerator().generate(ir).to_dict()
+    d1.pop("generated_at")
+    d2.pop("generated_at")
+    assert d1 == d2
+
+
+# ---------------------------------------------------------------------------
+# Warnings
+# ---------------------------------------------------------------------------
+
+
+def test_no_signals_produces_warning():
+    ir = _make_ir(signals=[])
+    gc = LeanProjectGenerator().generate(ir)
+    assert any("signal" in w.lower() for w in gc.warnings)
+
+
+def test_one_sma_signal_produces_crossover_warning():
+    ir = _make_ir(signals=[SignalIR("sma_50", 50, "50-day SMA")])
+    gc = LeanProjectGenerator().generate(ir)
+    assert any("crossover" in w.lower() for w in gc.warnings)
+
+
+def test_non_sma_signals_produce_warning():
+    ir = _make_ir(signals=[SignalIR("rsi_14", 14, "RSI-14")])
+    gc = LeanProjectGenerator().generate(ir)
+    assert len(gc.warnings) > 0
+
+
+def test_two_sma_signals_no_crossover_warning():
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert not any("crossover" in w.lower() for w in gc.warnings)
+
+
+def test_no_stop_loss_produces_warning():
+    ir = _make_ir(
+        risk_management=RiskManagementIR(
+            max_position_pct=1.0, stop_loss_pct=None, max_drawdown_cutoff=None
+        )
+    )
+    gc = LeanProjectGenerator().generate(ir)
+    assert any("stop" in w.lower() for w in gc.warnings)
+
+
+def test_multi_symbol_produces_warning():
+    ir = _make_ir(symbols=["SPY", "QQQ"])
+    gc = LeanProjectGenerator().generate(ir)
+    assert any("multi" in w.lower() for w in gc.warnings)
+
+
+# ---------------------------------------------------------------------------
+# write_lean_project
+# ---------------------------------------------------------------------------
+
+
+def test_write_creates_project_directory(tmp_path):
+    ir = _make_ir(spec_name="test-strat-v1")
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    assert project_dir.is_dir()
+
+
+def test_write_project_dir_name_matches_spec_name(tmp_path):
+    ir = _make_ir(spec_name="test-strat-v1")
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    assert project_dir.name == "test-strat-v1"
+
+
+def test_write_creates_main_py(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    assert (project_dir / "main.py").exists()
+
+
+def test_write_creates_config_json(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    assert (project_dir / "config.json").exists()
+
+
+def test_write_creates_strategy_ir_json(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    assert (project_dir / "strategy_ir.json").exists()
+
+
+def test_write_main_py_contains_qcalgorithm(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    content = (project_dir / "main.py").read_text()
+    assert "QCAlgorithm" in content
+
+
+def test_write_main_py_matches_generated_code(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    assert (project_dir / "main.py").read_text() == gc.code
+
+
+def test_write_config_json_is_valid_json(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    cfg = json.loads((project_dir / "config.json").read_text())
+    assert isinstance(cfg, dict)
+
+
+def test_write_config_json_algorithm_type(tmp_path):
+    ir = _make_ir(spec_name="spy-test-v1")
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    cfg = json.loads((project_dir / "config.json").read_text())
+    assert cfg["algorithm-type-name"] == "SpyTestV1Algorithm"
+
+
+def test_write_config_json_language(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    cfg = json.loads((project_dir / "config.json").read_text())
+    assert cfg["algorithm-language"] == "Python"
+
+
+def test_write_strategy_ir_json_is_valid_json(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    data = json.loads((project_dir / "strategy_ir.json").read_text())
+    assert isinstance(data, dict)
+
+
+def test_write_strategy_ir_json_matches_ir_to_dict(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+    data = json.loads((project_dir / "strategy_ir.json").read_text())
+    assert data == ir.to_dict()
+
+
+def test_write_creates_parent_dirs(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    nested_base = tmp_path / "deep" / "nested" / "dir"
+    project_dir = write_lean_project(ir, gc, nested_base)
+    assert project_dir.exists()
+
+
+def test_write_returns_project_path(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    result = write_lean_project(ir, gc, tmp_path)
+    assert isinstance(result, Path)
+    assert result.is_dir()
+
+
+def test_write_idempotent(tmp_path):
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    write_lean_project(ir, gc, tmp_path)
+    write_lean_project(ir, gc, tmp_path)  # second call must not raise
+    assert (tmp_path / ir.spec_name / "main.py").exists()
+
+
+# ---------------------------------------------------------------------------
+# Integration — end-to-end with example spec
+# ---------------------------------------------------------------------------
+
+
+def test_integration_from_example_spec(tmp_path):
+    from src.compiler import StrategyCompiler
+    from src.strategies import load_strategy_spec
+
+    spec = load_strategy_spec(EXAMPLE_SPEC_PATH)
+    ir = StrategyCompiler().compile(spec)
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+
+    assert (project_dir / "main.py").exists()
+    assert (project_dir / "config.json").exists()
+    assert (project_dir / "strategy_ir.json").exists()
+
+    code = (project_dir / "main.py").read_text()
+    assert "QCAlgorithm" in code
+    assert "AddEquity" in code
+    assert "SMA" in code
+    assert "SetHoldings" in code
+    ast.parse(code)
+
+
+def test_integration_config_json_algorithm_name(tmp_path):
+    from src.compiler import StrategyCompiler
+    from src.strategies import load_strategy_spec
+
+    spec = load_strategy_spec(EXAMPLE_SPEC_PATH)
+    ir = StrategyCompiler().compile(spec)
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+
+    cfg = json.loads((project_dir / "config.json").read_text())
+    assert cfg["algorithm-type-name"] == "SpyMomentumDemoV1Algorithm"
+
+
+# ---------------------------------------------------------------------------
+# CLI: generate-lean-project
+# ---------------------------------------------------------------------------
+
+
+def test_cli_generate_lean_project_exit_zero(tmp_path):
+    result = _cli(
+        "generate-lean-project",
+        str(EXAMPLE_SPEC_PATH),
+        "--output-dir", str(tmp_path),
+    )
+    assert result.returncode == 0
+
+
+def test_cli_output_contains_success_message(tmp_path):
+    result = _cli(
+        "generate-lean-project",
+        str(EXAMPLE_SPEC_PATH),
+        "--output-dir", str(tmp_path),
+    )
+    assert "LEAN project generated successfully" in result.stdout
+
+
+def test_cli_output_contains_project_path(tmp_path):
+    result = _cli(
+        "generate-lean-project",
+        str(EXAMPLE_SPEC_PATH),
+        "--output-dir", str(tmp_path),
+    )
+    assert "spy-momentum-demo-v1" in result.stdout
+
+
+def test_cli_output_mentions_main_py(tmp_path):
+    result = _cli(
+        "generate-lean-project",
+        str(EXAMPLE_SPEC_PATH),
+        "--output-dir", str(tmp_path),
+    )
+    assert "main.py" in result.stdout
+
+
+def test_cli_output_mentions_config_json(tmp_path):
+    result = _cli(
+        "generate-lean-project",
+        str(EXAMPLE_SPEC_PATH),
+        "--output-dir", str(tmp_path),
+    )
+    assert "config.json" in result.stdout
+
+
+def test_cli_creates_main_py_on_disk(tmp_path):
+    _cli(
+        "generate-lean-project",
+        str(EXAMPLE_SPEC_PATH),
+        "--output-dir", str(tmp_path),
+    )
+    assert (tmp_path / "spy-momentum-demo-v1" / "main.py").exists()
+
+
+def test_cli_creates_config_json_on_disk(tmp_path):
+    _cli(
+        "generate-lean-project",
+        str(EXAMPLE_SPEC_PATH),
+        "--output-dir", str(tmp_path),
+    )
+    assert (tmp_path / "spy-momentum-demo-v1" / "config.json").exists()
+
+
+def test_cli_creates_strategy_ir_json_on_disk(tmp_path):
+    _cli(
+        "generate-lean-project",
+        str(EXAMPLE_SPEC_PATH),
+        "--output-dir", str(tmp_path),
+    )
+    assert (tmp_path / "spy-momentum-demo-v1" / "strategy_ir.json").exists()
+
+
+def test_cli_no_stderr(tmp_path):
+    result = _cli(
+        "generate-lean-project",
+        str(EXAMPLE_SPEC_PATH),
+        "--output-dir", str(tmp_path),
+    )
+    assert result.stderr == ""
+
+
+def test_cli_file_not_found_exit_one():
+    result = _cli("generate-lean-project", "nonexistent/spec.json")
+    assert result.returncode == 1
+
+
+def test_cli_file_not_found_error_message():
+    result = _cli("generate-lean-project", "nonexistent/spec.json")
+    assert "Error" in result.stderr

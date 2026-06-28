@@ -94,7 +94,7 @@ StrategyIR  (machine-readable, structured fields)
       ▼
 BaseGenerator.generate(ir) → GeneratedCode
   ├── PythonTemplateGenerator  → Python strategy skeleton  [implemented]
-  ├── LEANGenerator            → LEAN/QuantConnect Python  [planned]
+  ├── LeanProjectGenerator     → LEAN/QuantConnect Python  [implemented — Phase 3B.2]
   ├── BacktraderGenerator      → Backtrader strategy class [planned]
   └── VectorbtGenerator        → vectorbt signal arrays    [planned]
       │
@@ -434,6 +434,36 @@ python -m src.cli env-check
 | `PASS` | Check succeeded. |
 | `WARN` | Non-blocking issue (e.g., lean not yet installed — only needed for Phase 3B). |
 | `FAIL` | Blocking issue that must be resolved before that feature can work. |
+
+**Generate a LEAN project**
+
+```bash
+python -m src.cli generate-lean-project examples/specs/spy_momentum_demo.json
+# LEAN project generated successfully
+#
+# Project Path:    generated/lean/spy-momentum-demo-v1
+# Algorithm File:  generated/lean/spy-momentum-demo-v1/main.py
+# Config File:     generated/lean/spy-momentum-demo-v1/config.json
+# IR Snapshot:     generated/lean/spy-momentum-demo-v1/strategy_ir.json
+#
+# Next step: install lean-cli and run 'lean backtest' inside the project directory.
+# Note: This project is not executable until connected to a LEAN engine (Phase 3B).
+
+python -m src.cli generate-lean-project examples/specs/spy_momentum_demo.json \
+    --output-dir /tmp/my-lean-projects
+```
+
+`generate-lean-project` compiles the spec, generates a complete LEAN/QuantConnect Python algorithm, and writes three files to disk:
+
+| File | Purpose |
+|---|---|
+| `main.py` | `QCAlgorithm` subclass with `Initialize()` and `OnData()` populated from the IR — syntactically valid Python, executable only inside LEAN's Docker environment |
+| `config.json` | LEAN project config (algorithm class name, language, location) |
+| `strategy_ir.json` | Full `StrategyIR` snapshot for traceability and re-generation |
+
+The command generates but does **not** execute the algorithm. Running `lean backtest` inside the project directory is the next step (Phase 3B — LEAN engine integration). The generated `main.py` can be opened, reviewed, and committed to version control before any backtest is run.
+
+Generation is deterministic: the same spec always produces the same `main.py` and `config.json`. Only the `generated_at` timestamp in `strategy_ir.json` changes between runs.
 
 **Available options**
 
