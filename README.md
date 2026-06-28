@@ -662,6 +662,78 @@ df2 = cache.load(req)             # reads it back
 
 ---
 
+### `convert-data` — Convert cached data to LEAN format (Phase 4B)
+
+```bash
+python -m src.cli convert-data SPY --workspace-dir lean-workspace
+```
+
+```
+Converted SPY daily → LEAN format
+Rows:    2014
+Output:  lean-workspace/data/equity/usa/daily/spy.zip
+
+Verify with:
+  python -m src.cli data-check examples/specs/spy_momentum_demo.json --workspace-dir lean-workspace
+```
+
+`convert-data` reads the locally cached parquet file for a symbol (written by `fetch-data`) and writes a LEAN-compatible daily equity ZIP file at the exact path LEAN expects. No network calls, no credentials, no QuantConnect account required.
+
+**What it does:**
+
+| Step | Detail |
+|---|---|
+| Read | `data/cache/daily/SPY.parquet` (from local cache) |
+| Convert | OHLCV → LEAN CSV format (prices × 10,000, timestamps in ms since epoch) |
+| Write | `lean-workspace/data/equity/usa/daily/spy.zip` |
+
+**LEAN daily equity CSV format** (inside the ZIP, no header):
+```
+{ms_since_epoch},{open×10000},{high×10000},{low×10000},{close×10000},{volume}
+1420416000000,2040000,2060000,2020000,2050000,60000000
+```
+
+**Options**
+
+```bash
+python -m src.cli convert-data SPY \
+    --workspace-dir lean-workspace \   # LEAN workspace root (default: lean-workspace/)
+    --cache-dir data/cache \           # parquet cache root (default: data/cache/)
+    --frequency daily                  # bar frequency (default: daily)
+```
+
+**Full data pipeline** (fetch → convert → verify → backtest):
+
+```bash
+# 1. Download SPY daily data from Yahoo Finance (free, no credentials)
+python -m src.cli fetch-data SPY --start 2015-01-05 --end 2022-12-30
+
+# 2. Convert to LEAN format
+python -m src.cli convert-data SPY --workspace-dir lean-workspace
+
+# 3. Verify LEAN can find it
+python -m src.cli data-check examples/specs/spy_momentum_demo.json
+#   SPY equity usa daily: OK data/equity/usa/daily/spy.zip
+
+# 4. Run the backtest (requires Docker + lean CLI)
+python -m src.cli run-backtest examples/specs/spy_momentum_demo.json
+```
+
+**Programmatic access**
+
+```python
+from pathlib import Path
+import pandas as pd
+from src.data.lean_converter import LeanConverter
+
+df = pd.read_parquet("data/cache/daily/SPY.parquet")
+converter = LeanConverter()
+output = converter.convert_daily_equity(df, "SPY", Path("lean-workspace"))
+# → lean-workspace/data/equity/usa/daily/spy.zip
+```
+
+---
+
 ## Documentation
 
 - [System Design](docs/system-design.md) — Core pipeline, data models, and design principles

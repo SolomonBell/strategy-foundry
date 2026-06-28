@@ -238,6 +238,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Re-download even if cached data already exists",
     )
 
+    # convert-data
+    convert_data_p = subparsers.add_parser(
+        "convert-data",
+        help="Convert cached OHLCV parquet data to LEAN daily equity ZIP format",
+    )
+    convert_data_p.add_argument("symbol", metavar="SYMBOL", help="Ticker symbol (e.g. SPY)")
+    convert_data_p.add_argument(
+        "--workspace-dir",
+        default="lean-workspace",
+        metavar="DIR",
+        help="LEAN workspace directory (default: lean-workspace/)",
+    )
+    convert_data_p.add_argument(
+        "--cache-dir",
+        default="data/cache",
+        metavar="DIR",
+        help="Root directory of the parquet cache (default: data/cache/)",
+    )
+    convert_data_p.add_argument(
+        "--frequency",
+        default="daily",
+        metavar="FREQ",
+        help="Bar frequency (default: daily; only daily is supported for LEAN conversion)",
+    )
+
     # data-check
     data_check_p = subparsers.add_parser(
         "data-check",
@@ -940,6 +965,58 @@ def cmd_fetch_data(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# convert-data
+# ---------------------------------------------------------------------------
+
+
+def cmd_convert_data(args: argparse.Namespace) -> int:
+    """Convert cached OHLCV parquet data to a LEAN daily equity ZIP file.
+
+    Reads from:  <cache-dir>/<frequency>/<SYMBOL>.parquet
+    Writes to:   <workspace-dir>/data/equity/usa/daily/<symbol_lower>.zip
+
+    Does NOT download anything or call the QuantConnect API.
+    """
+    import pandas as pd
+
+    from src.data.cache import DataCache
+    from src.data.lean_converter import LeanConverter
+
+    symbol = args.symbol.upper()
+    cache = DataCache(Path(args.cache_dir))
+    cache_path = cache.cache_path(symbol, args.frequency)
+
+    if not cache_path.exists():
+        print(
+            f"Error: No cached data found for {symbol} {args.frequency}.",
+            file=sys.stderr,
+        )
+        print(
+            f"  Fetch first:  python -m src.cli fetch-data {symbol} "
+            f"--start YYYY-MM-DD --end YYYY-MM-DD",
+            file=sys.stderr,
+        )
+        return 1
+
+    df = pd.read_parquet(cache_path)
+    workspace_dir = Path(args.workspace_dir)
+
+    try:
+        output_path = LeanConverter().convert_daily_equity(df, symbol, workspace_dir)
+    except (ValueError, TypeError) as exc:
+        print(f"Error: Conversion failed — {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Converted {symbol} {args.frequency} → LEAN format")
+    print(f"Rows:    {len(df)}")
+    print(f"Output:  {output_path}")
+    print()
+    print("Verify with:")
+    print(f"  python -m src.cli data-check <spec.json> --workspace-dir {args.workspace_dir}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # data-check
 # ---------------------------------------------------------------------------
 
@@ -1085,6 +1162,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run_backtest(args)
     if args.command == "fetch-data":
         return cmd_fetch_data(args)
+    if args.command == "convert-data":
+        return cmd_convert_data(args)
     if args.command == "data-check":
         return cmd_data_check(args)
     if args.command == "env-check":

@@ -3,9 +3,11 @@
 Phase 3B.4 — detection:   LeanDataManager, LeanDataRequirement, LeanSupportRequirement
 Phase 4A   — download:    BaseDataProvider, MarketDataRequest, DataCache,
                           get_provider, available_providers
+Phase 4B   — conversion:  LeanConverter, write_lean_daily_zip
 """
 
 from .cache import DataCache
+from .lean_converter import LeanConverter, write_lean_daily_zip
 from .lean_data_manager import (
     LeanDataManager,
     LeanDataRequirement,
@@ -36,4 +38,7 @@ __all__ = [
     "get_provider",
     "register_provider",
     "validate_ohlcv_dataframe",
+    # Phase 4B
+    "LeanConverter",
+    "write_lean_daily_zip",
 ]
