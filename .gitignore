@@ -227,3 +227,6 @@ generated/
 
 # LEAN CLI workspace (local backtesting artefacts, not source-controlled)
 lean-workspace/
+
+# Strategy Foundry data cache (downloaded OHLCV, not source-controlled)
+data/cache/

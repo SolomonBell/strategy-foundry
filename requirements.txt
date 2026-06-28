@@ -24,6 +24,7 @@ mypy_extensions==1.1.0
 numpy==2.5.0
 packaging==26.2
 pandas==3.0.3
+pyarrow==24.0.0
 pathspec==1.1.1
 pillow==12.2.0
 platformdirs==4.10.0
@@ -46,3 +47,4 @@ six==1.17.0
 typing-inspection==0.4.2
 typing_extensions==4.15.0
 urllib3==2.7.0
+yfinance==1.4.1

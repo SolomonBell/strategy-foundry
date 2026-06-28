@@ -201,6 +201,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="Backtest subprocess timeout in seconds (default: 600)",
     )
 
+    # fetch-data
+    fetch_data_p = subparsers.add_parser(
+        "fetch-data",
+        help="Download OHLCV market data and save to local parquet cache",
+    )
+    fetch_data_p.add_argument("symbol", metavar="SYMBOL", help="Ticker symbol (e.g. SPY)")
+    fetch_data_p.add_argument(
+        "--start", required=True, metavar="YYYY-MM-DD", help="Start date (inclusive)"
+    )
+    fetch_data_p.add_argument(
+        "--end", required=True, metavar="YYYY-MM-DD", help="End date (inclusive)"
+    )
+    fetch_data_p.add_argument(
+        "--provider",
+        default="yahoo",
+        metavar="NAME",
+        help="Data provider to use (default: yahoo)",
+    )
+    fetch_data_p.add_argument(
+        "--frequency",
+        default="daily",
+        metavar="FREQ",
+        help="Bar frequency: daily, weekly, monthly (default: daily)",
+    )
+    fetch_data_p.add_argument(
+        "--cache-dir",
+        default="data/cache",
+        metavar="DIR",
+        help="Root directory for the parquet cache (default: data/cache/)",
+    )
+    fetch_data_p.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="Re-download even if cached data already exists",
+    )
+
     # data-check
     data_check_p = subparsers.add_parser(
         "data-check",
@@ -823,6 +860,86 @@ def cmd_run_backtest(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# fetch-data
+# ---------------------------------------------------------------------------
+
+
+def cmd_fetch_data(args: argparse.Namespace) -> int:
+    """Download OHLCV data for a symbol and save it to the local parquet cache.
+
+    Does not convert data to LEAN format.  Does not run a backtest.
+    """
+    from datetime import date as _date
+
+    from src.data import DataCache, get_provider
+    from src.data.providers import MarketDataRequest, available_providers
+
+    # Parse dates
+    try:
+        start = _date.fromisoformat(args.start)
+        end = _date.fromisoformat(args.end)
+    except ValueError as exc:
+        print(f"Error: Invalid date — {exc}", file=sys.stderr)
+        return 1
+
+    # Build request
+    try:
+        request = MarketDataRequest(
+            symbol=args.symbol,
+            start_date=start,
+            end_date=end,
+            frequency=args.frequency,
+        )
+    except ValueError as exc:
+        print(f"Error: Invalid request — {exc}", file=sys.stderr)
+        return 1
+
+    # Check cache first (unless --force)
+    cache = DataCache(Path(args.cache_dir))
+    if cache.exists(request) and not args.force:
+        cached_df = cache.load(request)
+        cached_path = cache.cache_path_for_request(request)
+        print(f"Loaded {request.symbol} {request.frequency} data from cache")
+        print(f"Rows:  {len(cached_df)}")
+        print(f"Cache: {cached_path}")
+        return 0
+
+    # Get provider
+    try:
+        provider = get_provider(args.provider)
+    except ValueError as exc:
+        avail = available_providers()
+        print(f"Error: {exc}", file=sys.stderr)
+        print(f"Available providers: {avail}", file=sys.stderr)
+        return 1
+
+    if not provider.supports(request):
+        print(
+            f"Error: provider {args.provider!r} does not support "
+            f"frequency={args.frequency!r}",
+            file=sys.stderr,
+        )
+        return 1
+
+    # Download
+    print(f"Downloading {request.symbol} {request.frequency} data "
+          f"({request.start_date} – {request.end_date}) via {provider.provider_name}…")
+    try:
+        df = provider.fetch(request)
+    except Exception as exc:
+        print(f"Error: Download failed — {exc}", file=sys.stderr)
+        return 1
+
+    # Save to cache
+    cache_path = cache.save(df, request)
+
+    print(f"Downloaded {request.symbol} {request.frequency} data")
+    print(f"Rows:  {len(df)}")
+    print(f"Cache: {cache_path}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # data-check
 # ---------------------------------------------------------------------------
 
@@ -966,6 +1083,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_backtest_engines()
     if args.command == "run-backtest":
         return cmd_run_backtest(args)
+    if args.command == "fetch-data":
+        return cmd_fetch_data(args)
     if args.command == "data-check":
         return cmd_data_check(args)
     if args.command == "env-check":

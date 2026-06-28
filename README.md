@@ -597,6 +597,71 @@ written by the CLI never enters version control.
 
 ---
 
+### `fetch-data` — Download and cache free market data (Phase 4A)
+
+```bash
+python -m src.cli fetch-data SPY --start 2015-01-05 --end 2022-12-30
+```
+
+```
+Fetching SPY daily from yahoo (2015-01-05 → 2022-12-30)...
+Saved 2014 rows → data/cache/daily/SPY.parquet
+```
+
+`fetch-data` downloads OHLCV market data from a free provider (Yahoo Finance by default) and saves it as a local parquet file. It does **not** require a QuantConnect account, API key, or Docker.
+
+**Why this exists:** LEAN backtesting requires market data in LEAN's proprietary ZIP format (detected by `data-check`). That data is only available via a paid QuantConnect subscription. `fetch-data` provides a free, local alternative — daily OHLCV data from Yahoo Finance — for research, plotting, and manual inspection, without needing any credentials.
+
+**Options**
+
+```bash
+python -m src.cli fetch-data SPY \
+    --start 2015-01-05 \        # start date (YYYY-MM-DD)
+    --end 2022-12-30 \          # end date (YYYY-MM-DD)
+    --provider yahoo \          # data provider (default: yahoo)
+    --frequency daily \         # daily | weekly | monthly (default: daily)
+    --cache-dir data/cache \    # local cache directory (default: data/cache)
+    --force                     # re-download even if cache exists
+```
+
+**Caching behaviour:** If the parquet file for `SYMBOL/frequency` already exists in `cache-dir`, the download is skipped and the cached file path is printed. Pass `--force` to overwrite.
+
+**Cache layout**
+
+```
+data/cache/
+  daily/
+    SPY.parquet
+    QQQ.parquet
+  weekly/
+    SPY.parquet
+```
+
+The `data/cache/` directory is gitignored — downloaded data never enters version control.
+
+**Available providers**
+
+| Provider | Frequencies | Notes |
+|---|---|---|
+| `yahoo` | daily, weekly, monthly | Free, no credentials. Powered by [yfinance](https://github.com/ranaroussi/yfinance) |
+
+**Programmatic access**
+
+```python
+from datetime import date
+from src.data import get_provider, DataCache, MarketDataRequest
+
+req = MarketDataRequest("SPY", date(2015, 1, 5), date(2022, 12, 30))
+provider = get_provider("yahoo")
+df = provider.fetch(req)          # pandas DataFrame: open, high, low, close, adj_close, volume
+
+cache = DataCache("data/cache")
+cache.save(df, req)               # writes data/cache/daily/SPY.parquet
+df2 = cache.load(req)             # reads it back
+```
+
+---
+
 ## Documentation
 
 - [System Design](docs/system-design.md) — Core pipeline, data models, and design principles
