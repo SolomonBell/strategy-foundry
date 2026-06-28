@@ -1,5 +1,6 @@
-"""LLM provider interface, contracts, builders, providers, task service, and candidate validator."""
+"""LLM provider interface, contracts, builders, providers, task service, and strategy services."""
 
+from .ai_strategy_service import AIStrategyGenerationResult, AIStrategyGenerationService
 from .claude_provider import ClaudeProvider
 from .contracts import (
     HypothesisPromptInput,
@@ -19,6 +20,8 @@ from .strategy_candidate_validator import (
 from .task_service import LLMTaskService
 
 __all__ = [
+    "AIStrategyGenerationResult",
+    "AIStrategyGenerationService",
     "ClaudeProvider",
     "HypothesisPromptInput",
     "HypothesisPromptOutput",
