@@ -279,7 +279,7 @@ def test_ensure_lean_workspace_results_in_initialized(tmp_path):
 
 
 def test_find_result_file_finds_by_config(tmp_path):
-    stats = {"Total Trades": "10"}
+    stats = {"Total Orders": "10"}
     result_file = _write_lean_result(tmp_path, stats)
     found = find_result_file(tmp_path)
     assert found == result_file
@@ -330,7 +330,7 @@ def test_find_result_file_ignores_config_json_as_result(tmp_path):
 
 def test_parse_lean_result_total_trades(tmp_path):
     rf = tmp_path / "result.json"
-    rf.write_text(json.dumps({"Statistics": {"Total Trades": "42"}}))
+    rf.write_text(json.dumps({"Statistics": {"Total Orders": "42"}}))
     metrics = parse_lean_result(rf)
     assert metrics["total_trades"] == pytest.approx(42.0)
 
@@ -365,7 +365,7 @@ def test_parse_lean_result_drawdown(tmp_path):
 
 def test_parse_lean_result_missing_stat_omitted(tmp_path):
     rf = tmp_path / "result.json"
-    rf.write_text(json.dumps({"Statistics": {"Total Trades": "5"}}))
+    rf.write_text(json.dumps({"Statistics": {"Total Orders": "5"}}))
     metrics = parse_lean_result(rf)
     assert "net_profit_pct" not in metrics
 
@@ -392,21 +392,21 @@ def test_parse_lean_result_missing_file(tmp_path):
 
 def test_parse_lean_result_lowercase_statistics_key(tmp_path):
     rf = tmp_path / "result.json"
-    rf.write_text(json.dumps({"statistics": {"Total Trades": "3"}}))
+    rf.write_text(json.dumps({"statistics": {"Total Orders": "3"}}))
     metrics = parse_lean_result(rf)
     assert metrics.get("total_trades") == pytest.approx(3.0)
 
 
 def test_parse_lean_result_returns_dict(tmp_path):
     rf = tmp_path / "result.json"
-    rf.write_text(json.dumps({"Statistics": {"Total Trades": "1"}}))
+    rf.write_text(json.dumps({"Statistics": {"Total Orders": "1"}}))
     assert isinstance(parse_lean_result(rf), dict)
 
 
 def test_parse_lean_result_all_five_metrics(tmp_path):
     rf = tmp_path / "result.json"
     stats = {
-        "Total Trades": "100",
+        "Total Orders": "100",
         "Net Profit": "23.45%",
         "Compounding Annual Return": "12.34%",
         "Sharpe Ratio": "1.23",
@@ -417,6 +417,167 @@ def test_parse_lean_result_all_five_metrics(tmp_path):
     assert set(metrics.keys()) == {
         "total_trades", "net_profit_pct", "cagr_pct", "sharpe_ratio", "max_drawdown_pct"
     }
+
+
+# ---------------------------------------------------------------------------
+# parse_lean_result — tradeStatistics path
+# ---------------------------------------------------------------------------
+
+
+def test_parse_lean_result_trades_from_trade_statistics(tmp_path):
+    """tradeStatistics.totalNumberOfTrades is the preferred total_trades source."""
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "Statistics": {"Total Orders": "8"},
+        "totalPerformance": {
+            "tradeStatistics": {"totalNumberOfTrades": 4}
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    assert metrics["total_trades"] == pytest.approx(4.0)
+
+
+def test_parse_lean_result_trade_statistics_overrides_total_orders(tmp_path):
+    """tradeStatistics wins over statistics["Total Orders"] when both present."""
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "Statistics": {"Total Orders": "8"},
+        "totalPerformance": {
+            "tradeStatistics": {"totalNumberOfTrades": 4}
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    assert metrics["total_trades"] == pytest.approx(4.0)
+
+
+def test_parse_lean_result_falls_back_to_total_orders(tmp_path):
+    """Falls back to statistics["Total Orders"] when tradeStatistics is absent."""
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({"Statistics": {"Total Orders": "8"}}))
+    metrics = parse_lean_result(rf)
+    assert metrics["total_trades"] == pytest.approx(8.0)
+
+
+def test_parse_lean_result_trade_statistics_no_total_orders_key(tmp_path):
+    """tradeStatistics.totalNumberOfTrades works even with no statistics key."""
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "totalPerformance": {
+            "tradeStatistics": {"totalNumberOfTrades": 7}
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    assert metrics["total_trades"] == pytest.approx(7.0)
+
+
+def test_parse_lean_result_trade_statistics_zero_trades(tmp_path):
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "totalPerformance": {
+            "tradeStatistics": {"totalNumberOfTrades": 0}
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    assert metrics["total_trades"] == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------------------
+# parse_lean_result — portfolioStatistics fallback path
+# ---------------------------------------------------------------------------
+
+
+def test_parse_lean_result_portfolio_stats_fill_missing_cagr(tmp_path):
+    """portfolioStatistics fills cagr_pct when absent from statistics."""
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "Statistics": {},
+        "totalPerformance": {
+            "portfolioStatistics": {"compoundingAnnualReturn": "0.0489"}
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    assert metrics["cagr_pct"] == pytest.approx(4.89)
+
+
+def test_parse_lean_result_portfolio_stats_fill_missing_sharpe(tmp_path):
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "Statistics": {},
+        "totalPerformance": {
+            "portfolioStatistics": {"sharpeRatio": "0.2604"}
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    assert metrics["sharpe_ratio"] == pytest.approx(0.2604)
+
+
+def test_parse_lean_result_portfolio_stats_fill_missing_drawdown(tmp_path):
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "Statistics": {},
+        "totalPerformance": {
+            "portfolioStatistics": {"drawdown": "0.340"}
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    assert metrics["max_drawdown_pct"] == pytest.approx(34.0)
+
+
+def test_parse_lean_result_portfolio_stats_fill_missing_net_profit(tmp_path):
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "Statistics": {},
+        "totalPerformance": {
+            "portfolioStatistics": {"totalNetProfit": "0.4646"}
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    assert metrics["net_profit_pct"] == pytest.approx(46.46)
+
+
+def test_parse_lean_result_portfolio_stats_does_not_override_statistics(tmp_path):
+    """portfolioStatistics only fills gaps; it does not override statistics values."""
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "Statistics": {"Sharpe Ratio": "1.5"},
+        "totalPerformance": {
+            "portfolioStatistics": {"sharpeRatio": "0.9"}
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    # statistics value ("1.5") wins over portfolioStatistics ("0.9")
+    assert metrics["sharpe_ratio"] == pytest.approx(1.5)
+
+
+def test_parse_lean_result_real_lean_format(tmp_path):
+    """Parses a JSON that mirrors the actual LEAN output format."""
+    rf = tmp_path / "result.json"
+    rf.write_text(json.dumps({
+        "statistics": {
+            "Total Orders": "8",
+            "Net Profit": "46.460%",
+            "Compounding Annual Return": "4.891%",
+            "Sharpe Ratio": "0.26",
+            "Drawdown": "34.000%",
+        },
+        "totalPerformance": {
+            "tradeStatistics": {"totalNumberOfTrades": 4},
+            "portfolioStatistics": {
+                "compoundingAnnualReturn": "0.0489",
+                "drawdown": "0.340",
+                "totalNetProfit": "0.4646",
+                "sharpeRatio": "0.2604",
+            },
+        },
+    }))
+    metrics = parse_lean_result(rf)
+    # total_trades comes from tradeStatistics (4), not "Total Orders" (8)
+    assert metrics["total_trades"] == pytest.approx(4.0)
+    assert metrics["net_profit_pct"] == pytest.approx(46.46, rel=1e-3)
+    assert metrics["cagr_pct"] == pytest.approx(4.891, rel=1e-3)
+    assert metrics["max_drawdown_pct"] == pytest.approx(34.0, rel=1e-3)
+    # sharpe from statistics (0.26), portfolioStatistics does not override
+    assert metrics["sharpe_ratio"] == pytest.approx(0.26, rel=1e-2)
 
 
 # ---------------------------------------------------------------------------
@@ -720,7 +881,7 @@ def test_collect_results_parses_metrics_from_result_file(tmp_path):
     engine._start_time = engine._end_time = datetime.now(timezone.utc)
 
     stats = {
-        "Total Trades": "50",
+        "Total Orders": "50",
         "Net Profit": "12.34%",
         "Compounding Annual Return": "8.00%",
         "Sharpe Ratio": "1.5",
@@ -740,7 +901,7 @@ def test_collect_results_records_result_file_artifact(tmp_path):
     engine = _make_prepared_engine(tmp_path)
     engine._proc_result = _fake_proc(0)
     engine._start_time = engine._end_time = datetime.now(timezone.utc)
-    _write_lean_result(engine._output_dir, {"Total Trades": "1"})
+    _write_lean_result(engine._output_dir, {"Total Orders": "1"})
     result = engine.collect_results()
     assert "result_json" in result.artifacts
 
@@ -847,7 +1008,7 @@ def test_full_pipeline_prepare_run_collect(tmp_path):
     engine.prepare(ir, gc)
 
     stats = {
-        "Total Trades": "12",
+        "Total Orders": "12",
         "Net Profit": "45.67%",
         "Compounding Annual Return": "6.78%",
         "Sharpe Ratio": "0.92",

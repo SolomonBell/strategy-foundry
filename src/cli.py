@@ -290,9 +290,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     score_bt_p.add_argument(
         "--benchmark-symbol",
-        default="SPY",
+        default=None,
         metavar="SYMBOL",
-        help="Benchmark ticker for comparison (default: SPY)",
+        help="Benchmark ticker for comparison (default: from spec.benchmark, or SPY)",
     )
     score_bt_p.add_argument(
         "--benchmark-return",
@@ -352,9 +352,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     analyze_bt_p.add_argument(
         "--benchmark-symbol",
-        default="SPY",
+        default=None,
         metavar="SYMBOL",
-        help="Benchmark ticker for comparison (default: SPY)",
+        help="Benchmark ticker for comparison (default: from spec.benchmark, or SPY)",
     )
     analyze_bt_p.add_argument(
         "--cache-dir",
@@ -1198,37 +1198,44 @@ def cmd_score_backtest(args: argparse.Namespace) -> int:
         print(f"Error: Failed to parse result JSON — {exc}", file=sys.stderr)
         return 1
 
-    # Resolve benchmark return
-    benchmark_return_pct = args.benchmark_return
-
-    if benchmark_return_pct is None and args.spec_path is not None:
+    # Resolve benchmark symbol: explicit flag > spec.benchmark > "SPY"
+    spec_for_score = None
+    if args.spec_path is not None:
         spec_file = Path(args.spec_path)
         if spec_file.exists():
             try:
-                spec = load_strategy_spec(spec_file)
-                benchmark_return_pct = compute_benchmark_return(
-                    symbol=args.benchmark_symbol,
-                    cache_dir=args.cache_dir,
-                    start_date=spec.in_sample_start,
-                    end_date=spec.out_of_sample_end,
-                )
-                if benchmark_return_pct is None:
-                    print(
-                        f"Warning: No cached data for {args.benchmark_symbol}; "
-                        "benchmark comparison skipped.",
-                        file=sys.stderr,
-                    )
-            except Exception as exc:
-                print(
-                    f"Warning: Could not compute benchmark return — {exc}",
-                    file=sys.stderr,
-                )
+                spec_for_score = load_strategy_spec(spec_file)
+            except (KeyError, ValueError):
+                pass
+
+    benchmark_symbol = (
+        args.benchmark_symbol
+        or (spec_for_score.benchmark if spec_for_score is not None else None)
+        or "SPY"
+    )
+
+    # Resolve benchmark return
+    benchmark_return_pct = args.benchmark_return
+
+    if benchmark_return_pct is None and spec_for_score is not None:
+        benchmark_return_pct = compute_benchmark_return(
+            symbol=benchmark_symbol,
+            cache_dir=args.cache_dir,
+            start_date=spec_for_score.in_sample_start,
+            end_date=spec_for_score.out_of_sample_end,
+        )
+        if benchmark_return_pct is None:
+            print(
+                f"Warning: No cached data for {benchmark_symbol}; "
+                "benchmark comparison skipped.",
+                file=sys.stderr,
+            )
 
     # Score
     engine = ScoringEngine()
     sr = engine.score(
         execution_result,
-        benchmark_symbol=args.benchmark_symbol,
+        benchmark_symbol=benchmark_symbol,
         benchmark_return_pct=benchmark_return_pct,
     )
 
@@ -1326,18 +1333,25 @@ def cmd_analyze_backtest(args: argparse.Namespace) -> int:
             print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
             return 1
 
+    # --- Resolve benchmark symbol: explicit flag > spec.benchmark > "SPY" ---
+    benchmark_symbol = (
+        args.benchmark_symbol
+        or (spec.benchmark if spec is not None else None)
+        or "SPY"
+    )
+
     # --- Resolve benchmark return ---
     benchmark_return_pct = args.benchmark_return
     if benchmark_return_pct is None and spec is not None:
         benchmark_return_pct = compute_benchmark_return(
-            symbol=args.benchmark_symbol,
+            symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
             start_date=spec.in_sample_start,
             end_date=spec.out_of_sample_end,
         )
         if benchmark_return_pct is None:
             print(
-                f"Warning: No cached data for {args.benchmark_symbol}; "
+                f"Warning: No cached data for {benchmark_symbol}; "
                 "benchmark comparison skipped.",
                 file=sys.stderr,
             )
@@ -1356,7 +1370,7 @@ def cmd_analyze_backtest(args: argparse.Namespace) -> int:
     else:
         scoring_result = ScoringEngine().score(
             execution_result,
-            benchmark_symbol=args.benchmark_symbol,
+            benchmark_symbol=benchmark_symbol,
             benchmark_return_pct=benchmark_return_pct,
         )
 

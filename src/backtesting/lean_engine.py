@@ -155,12 +155,23 @@ def _parse_pct(value: str) -> float:
     return float(cleaned)
 
 
+# Maps statistics dict keys (string-formatted) to (metric_name, converter).
+# Note: LEAN uses "Total Orders" (not "Total Trades") for trade count.
 _STAT_PARSERS: dict[str, tuple[str, Any]] = {
-    "Total Trades":              ("total_trades",      float),
+    "Total Orders":              ("total_trades",      float),
     "Net Profit":                ("net_profit_pct",    _parse_pct),
     "Compounding Annual Return": ("cagr_pct",          _parse_pct),
     "Sharpe Ratio":              ("sharpe_ratio",      float),
     "Drawdown":                  ("max_drawdown_pct",  _parse_pct),
+}
+
+# Maps totalPerformance.portfolioStatistics keys (decimal form) to
+# (metric_name, converter).  Used to fill any metrics absent from statistics.
+_PORTFOLIO_STAT_PARSERS: dict[str, tuple[str, Any]] = {
+    "totalNetProfit":          ("net_profit_pct",  lambda v: float(v) * 100),
+    "compoundingAnnualReturn": ("cagr_pct",        lambda v: float(v) * 100),
+    "sharpeRatio":             ("sharpe_ratio",    float),
+    "drawdown":                ("max_drawdown_pct", lambda v: float(v) * 100),
 }
 
 
@@ -198,23 +209,64 @@ def find_result_file(output_dir: Path) -> Path | None:
 def parse_lean_result(result_file: Path) -> dict[str, float]:
     """Extract numeric metrics from a LEAN backtest result JSON.
 
-    Returns a dict of metric_name → float for recognised statistics.
-    Keys with unparseable values are silently omitted.
+    Parsing order (later sources override earlier ones for the same key):
+
+    1. ``statistics`` / ``Statistics`` dict — string-formatted values such as
+       ``"4.891%"``.  Covers net_profit_pct, cagr_pct, sharpe_ratio,
+       max_drawdown_pct, and total_trades (via ``"Total Orders"`` key).
+
+    2. ``totalPerformance.tradeStatistics.totalNumberOfTrades`` — integer
+       count of *completed* round-trip trades.  This is the preferred source
+       for ``total_trades`` and overrides the ``"Total Orders"`` value from
+       statistics (which counts individual order legs, not round-trips).
+
+    3. ``totalPerformance.portfolioStatistics`` — decimal values that fill any
+       metrics not already parsed from statistics.  Does *not* override values
+       already present.
+
+    Returns:
+        Dict of metric_name → float.  Keys with unparseable values are
+        silently omitted.
     """
     try:
         data = json.loads(result_file.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return {}
 
+    metrics: dict[str, float] = {}
+
+    # 1. statistics dict (string-formatted, covers all standard metrics)
     statistics: dict[str, str] = {}
     for key in ("Statistics", "statistics"):
         if key in data and isinstance(data[key], dict):
             statistics = data[key]
             break
 
-    metrics: dict[str, float] = {}
     for stat_key, (metric_name, converter) in _STAT_PARSERS.items():
         raw = statistics.get(stat_key)
+        if raw is None:
+            continue
+        try:
+            metrics[metric_name] = converter(str(raw))
+        except (ValueError, TypeError):
+            pass
+
+    # 2. Prefer tradeStatistics.totalNumberOfTrades (completed round-trips)
+    total_performance = data.get("totalPerformance", {})
+    trade_stats = total_performance.get("tradeStatistics", {})
+    raw_n = trade_stats.get("totalNumberOfTrades")
+    if raw_n is not None:
+        try:
+            metrics["total_trades"] = float(raw_n)
+        except (ValueError, TypeError):
+            pass
+
+    # 3. portfolioStatistics fills any metrics not yet parsed (decimal form)
+    portfolio_stats = total_performance.get("portfolioStatistics", {})
+    for ps_key, (metric_name, converter) in _PORTFOLIO_STAT_PARSERS.items():
+        if metric_name in metrics:
+            continue  # already populated; don't override
+        raw = portfolio_stats.get(ps_key)
         if raw is None:
             continue
         try:
