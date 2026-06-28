@@ -76,6 +76,61 @@ store.experiment_exists(experiment_id)     # -> bool
 
 ---
 
+## Compiler Architecture
+
+Strategy Foundry uses a compiler-style pipeline instead of generating Python code directly from strategy descriptions. This separation is deliberate.
+
+```
+StrategySpec  (human-authored, prose rules)
+      |
+StrategyCompiler.compile()
+      |
+StrategyIR  (machine-readable, structured fields)
+      |
+[future code generators]
+  ├── LEANGenerator       → LEAN/QuantConnect Python
+  ├── BacktraderGenerator → Backtrader strategy class
+  └── VectorbtGenerator   → vectorbt signal arrays
+```
+
+**Why compile through an IR?**
+
+- **Target independence.** The same `StrategyIR` can be lowered to LEAN, Backtrader, or vectorbt without re-parsing the original spec. Changing execution engines requires only a new backend — the spec and IR stay the same.
+- **Verifiability.** The IR is a typed, JSON-serializable snapshot of what a strategy *means* before any code runs. It can be diffed, versioned, and reviewed independently.
+- **Determinism.** `StrategyCompiler.compile(spec)` is a pure function: same spec → same IR fields (modulo `compiled_at`). No randomness, no AI, no external calls.
+- **Separation of concerns.** `StrategySpec` is a research artifact. `StrategyIR` is a compiler artifact. Mixing the two would make both harder to reason about.
+
+**What the compiler does (deterministically)**
+
+1. Validates the spec has all fields required for compilation.
+2. Copies typed fields (symbols, dates, signals, risk controls) directly.
+3. Splits prose rules (`entry_rules`, `exit_rules`) into discrete condition sentences.
+4. Classifies position sizing type from numeric fields (`full_position`, `equal_weight`, `fractional`).
+5. Emits a `StrategyIR`.
+
+**Compile a spec**
+
+```bash
+python -m src.cli compile-spec examples/specs/spy_momentum_demo.json
+# Compiled Strategy IR
+#
+# Spec:        spy-momentum-demo-v1 (v1)
+# Symbols:     SPY
+# Frequency:   daily
+# Signals:     sma_50 (50), sma_200 (200)
+# Sizing:      full_position  (max 100%)
+# Stop-loss:   -12.0%
+#
+# Entry conditions (2):
+#   1. Go long SPY when the 50-day SMA crosses above the 200-day SMA (golden cross)
+#   2. Evaluate at market close; execute at next open
+# ...
+# --- IR JSON ---
+# { ... }
+```
+
+---
+
 ## StrategySpec: The Contract Before Code
 
 A `StrategySpec` is a complete, machine-readable description of a strategy — the formal contract that must exist *before* any code is generated or any backtest is run. It encodes the hypothesis being tested, the trading universe, in-sample/out-of-sample date splits, entry and exit rules, position sizing, and signal definitions.

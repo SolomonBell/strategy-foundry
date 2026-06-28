@@ -35,6 +35,7 @@ from src.core.models import (
     SignalDefinition,
     StrategySpec,
 )
+from src.compiler import CompilationError, StrategyCompiler
 from src.database import ExperimentStore
 from src.strategies import StrategySpecValidator, load_strategy_spec
 
@@ -113,6 +114,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Pretty-print a StrategySpec JSON file",
     )
     show_spec_p.add_argument("spec_path", metavar="PATH", help="Path to the spec JSON file")
+
+    # compile-spec
+    compile_p = subparsers.add_parser(
+        "compile-spec",
+        help="Compile a StrategySpec to a StrategyIR and print the result",
+    )
+    compile_p.add_argument("spec_path", metavar="PATH", help="Path to the spec JSON file")
 
     # help (explicit subcommand — same as --help but friendlier)
     subparsers.add_parser("help", help="Show this help message and exit")
@@ -434,6 +442,57 @@ def cmd_show_spec(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_compile_spec(args: argparse.Namespace) -> int:
+    path = Path(args.spec_path)
+    try:
+        spec = load_strategy_spec(path)
+    except FileNotFoundError:
+        print(f"Error: File not found — {path}", file=sys.stderr)
+        return 1
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        ir = StrategyCompiler().compile(spec)
+    except CompilationError as exc:
+        print("Compilation failed\n", file=sys.stderr)
+        for err in exc.errors:
+            print(f"  • {err}", file=sys.stderr)
+        return 1
+
+    # Summary header
+    stop = f"{ir.risk_management.stop_loss_pct * 100:.1f}%" if ir.risk_management.stop_loss_pct is not None else "none"
+    signal_summary = ", ".join(f"{s.name} ({s.lookback})" for s in ir.signals) or "none"
+
+    print("Compiled Strategy IR")
+    print()
+    print(f"Spec:        {ir.spec_name} (v{ir.spec_version})")
+    print(f"Hypothesis:  {ir.hypothesis_id}")
+    print(f"Symbols:     {', '.join(ir.symbols)}")
+    print(f"Benchmark:   {ir.benchmark}")
+    print(f"Frequency:   {ir.frequency}")
+    print(f"Signals:     {signal_summary}")
+    print(f"Sizing:      {ir.position_sizing_type}  (max {ir.max_position_pct * 100:.0f}%)")
+    print(f"Stop-loss:   {stop}")
+    print()
+
+    print(f"Entry conditions ({len(ir.entry_conditions)}):")
+    for i, cond in enumerate(ir.entry_conditions, 1):
+        print(f"  {i}. {cond}")
+    print()
+
+    print(f"Exit conditions ({len(ir.exit_conditions)}):")
+    for i, cond in enumerate(ir.exit_conditions, 1):
+        print(f"  {i}. {cond}")
+    print()
+
+    print("--- IR JSON ---")
+    print()
+    print(json.dumps(ir.to_dict(), indent=2))
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -452,6 +511,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_validate_spec(args)
     if args.command == "show-spec":
         return cmd_show_spec(args)
+    if args.command == "compile-spec":
+        return cmd_compile_spec(args)
 
     # All other commands require the experiment store
     store = ExperimentStore(base_dir=args.experiments_dir)

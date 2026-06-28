@@ -545,3 +545,93 @@ def test_show_spec_missing_file_exits_nonzero():
 def test_show_spec_missing_file_writes_stderr():
     result = cli("show-spec", "nonexistent/path/spec.json")
     assert "Error" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# compile-spec
+# ---------------------------------------------------------------------------
+
+
+def test_compile_spec_exits_zero():
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    assert result.returncode == 0
+
+
+def test_compile_spec_prints_header():
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    assert "Compiled Strategy IR" in result.stdout
+
+
+def test_compile_spec_shows_spec_name():
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    assert "spy-momentum-demo-v1" in result.stdout
+
+
+def test_compile_spec_shows_symbols():
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    assert "SPY" in result.stdout
+
+
+def test_compile_spec_shows_frequency():
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    assert "daily" in result.stdout
+
+
+def test_compile_spec_shows_position_sizing_type():
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    assert "full_position" in result.stdout
+
+
+def test_compile_spec_shows_entry_conditions():
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    assert "Entry conditions" in result.stdout
+
+
+def test_compile_spec_shows_exit_conditions():
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    assert "Exit conditions" in result.stdout
+
+
+def test_compile_spec_ir_json_section_present():
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    assert "IR JSON" in result.stdout
+
+
+def test_compile_spec_stdout_contains_valid_json_block(tmp_path):
+    result = cli("compile-spec", EXAMPLE_SPEC)
+    # Extract the JSON block that starts after "--- IR JSON ---"
+    lines = result.stdout.split("\n")
+    json_start = next(i for i, line in enumerate(lines) if "IR JSON" in line) + 2
+    json_text = "\n".join(lines[json_start:])
+    data = json.loads(json_text)
+    assert data["spec_name"] == "spy-momentum-demo-v1"
+    assert "signals" in data
+    assert "entry_conditions" in data
+    assert "exit_conditions" in data
+
+
+def test_compile_spec_missing_file_exits_nonzero():
+    result = cli("compile-spec", "nonexistent/spec.json")
+    assert result.returncode != 0
+
+
+def test_compile_spec_missing_file_writes_stderr():
+    result = cli("compile-spec", "nonexistent/spec.json")
+    assert "Error" in result.stderr
+
+
+def test_compile_spec_invalid_spec_exits_nonzero(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"name": "incomplete-spec", "universe": []}')
+    result = cli("compile-spec", str(bad))
+    assert result.returncode != 0
+
+
+def test_compile_spec_does_not_need_experiments_dir():
+    result = subprocess.run(
+        [PYTHON, "-m", "src.cli", "compile-spec", EXAMPLE_SPEC],
+        capture_output=True,
+        text=True,
+        cwd=PROJECT_ROOT,
+    )
+    assert result.returncode == 0
