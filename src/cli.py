@@ -426,6 +426,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write the ImprovementPlan JSON to FILE",
     )
 
+    # mutate-strategy
+    mutate_p = subparsers.add_parser(
+        "mutate-strategy",
+        help=(
+            "Apply an ImprovementPlan to a StrategySpec and save a new mutated spec. "
+            "Does not run a backtest or modify the original file."
+        ),
+    )
+    mutate_p.add_argument(
+        "spec_path",
+        metavar="SPEC_PATH",
+        help="Path to the source StrategySpec JSON file",
+    )
+    mutate_p.add_argument(
+        "--plan-path",
+        required=True,
+        metavar="PLAN_PATH",
+        help="Path to an ImprovementPlan JSON file (produced by plan-improvements)",
+    )
+    mutate_p.add_argument(
+        "--output",
+        required=True,
+        metavar="OUTPUT_PATH",
+        help="Destination path for the mutated StrategySpec JSON",
+    )
+
     # env-check
     subparsers.add_parser(
         "env-check",
@@ -1640,6 +1666,84 @@ def cmd_plan_improvements(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# mutate-strategy
+# ---------------------------------------------------------------------------
+
+
+def cmd_mutate_strategy(args: argparse.Namespace) -> int:
+    """Apply an ImprovementPlan to a StrategySpec and write the mutated spec."""
+    from src.improvement import StrategyMutator
+    from src.improvement.improvement_plan import ImprovementPlan
+    from src.strategies import save_strategy_spec
+
+    # --- Load spec ---
+    spec_file = Path(args.spec_path)
+    if not spec_file.exists():
+        print(f"Error: Spec file not found — {spec_file}", file=sys.stderr)
+        return 1
+    try:
+        spec = load_strategy_spec(spec_file)
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+        return 1
+
+    # --- Load plan ---
+    plan_file = Path(args.plan_path)
+    if not plan_file.exists():
+        print(f"Error: Plan file not found — {plan_file}", file=sys.stderr)
+        return 1
+    try:
+        plan = ImprovementPlan.from_dict(json.loads(plan_file.read_text()))
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to parse improvement plan — {exc}", file=sys.stderr)
+        return 1
+
+    # --- Mutate ---
+    result = StrategyMutator().mutate(spec, plan)
+
+    # --- Save mutated spec ---
+    out_path = Path(args.output)
+    try:
+        save_strategy_spec(result.mutated_spec, out_path)
+    except OSError as exc:
+        print(f"Error: Failed to write output — {exc}", file=sys.stderr)
+        return 1
+
+    # --- Print summary ---
+    print(f"Mutated Strategy — {result.mutated_spec.name}")
+    print()
+    print(f"Original ID:  {result.original_strategy_id}")
+    print(f"Mutated ID:   {result.mutated_spec.id}")
+    print(f"Version:      {spec.version} → {result.mutated_spec.version}")
+    print(f"Output:       {out_path.resolve()}")
+    print()
+    print(f"Applied:  {len(result.applied_changes)}")
+    print(f"Skipped:  {len(result.skipped_changes)}")
+
+    if result.applied_changes:
+        print()
+        print("Applied changes:")
+        for i, change in enumerate(result.applied_changes, 1):
+            old_repr = repr(change.old_value) if change.old_value is not None else "none"
+            new_repr = repr(change.proposed_value)
+            print(f"  {i}. {change.field_path}: {old_repr} → {new_repr}")
+
+    if result.skipped_changes:
+        print()
+        print("Skipped changes:")
+        for change in result.skipped_changes:
+            print(f"  • {change.field_path} (unsupported or invalid)")
+
+    if result.warnings:
+        print()
+        print(f"Warnings ({len(result.warnings)}):")
+        for w in result.warnings:
+            print(f"  • {w}")
+
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # env-check
 # ---------------------------------------------------------------------------
 
@@ -1733,6 +1837,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_analyze_backtest(args)
     if args.command == "plan-improvements":
         return cmd_plan_improvements(args)
+    if args.command == "mutate-strategy":
+        return cmd_mutate_strategy(args)
     if args.command == "env-check":
         return cmd_env_check()
 

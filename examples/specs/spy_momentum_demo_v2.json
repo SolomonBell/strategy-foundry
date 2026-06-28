@@ -1,0 +1,37 @@
+{
+  "hypothesis_id": "d4e5f6a7-b8c9-1234-abcd-ef0123456789",
+  "name": "spy-momentum-demo-v1",
+  "description": "Dual SMA crossover on SPY. Uses the 50/200-day golden-cross signal to enter and exit long positions. In-sample: 2015-2022. Out-of-sample: 2023-2024. Benchmark: SPY buy-and-hold.",
+  "universe": [
+    "SPY"
+  ],
+  "in_sample_start": "2015-01-05",
+  "in_sample_end": "2022-12-30",
+  "out_of_sample_start": "2023-01-03",
+  "out_of_sample_end": "2024-12-31",
+  "entry_rules": "Append a market regime filter to existing entry rules: initiate new positions only when SPY price is above its 200-day simple moving average. Avoid opening long positions when the benchmark is in a sustained downtrend.",
+  "exit_rules": "Exit long when the 50-day SMA crosses below the 200-day SMA (death cross). Evaluate at market close; execute at next open.",
+  "position_sizing": "100% of portfolio allocated to SPY when in position; 0% (cash) when flat. No leverage, no shorting.",
+  "max_position_pct": 1.0,
+  "id": "889631df-a8d6-4f14-8d56-0522ba6a8471",
+  "created_at": "2026-06-28T10:13:28.052523+00:00",
+  "version": 2,
+  "data_frequency": "daily",
+  "benchmark": "SPY",
+  "signals": [
+    {
+      "name": "sma_50",
+      "description": "50-day simple moving average of daily close",
+      "lookback": 35
+    },
+    {
+      "name": "sma_200",
+      "description": "200-day simple moving average of daily close",
+      "lookback": 140
+    }
+  ],
+  "stop_loss_pct": -0.08,
+  "max_drawdown_cutoff": null,
+  "rebalance_frequency": "event-driven",
+  "notes": "Sample StrategySpec for Phase 2A validation and export pipeline demonstration."
+}
