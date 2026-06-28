@@ -1,18 +1,20 @@
 """ImprovementCycleOrchestrator — one-cycle deterministic improvement pipeline.
 
 Phase 5E: coordinates existing components in a single pass.
+Phase 6A: accepts injectable pipeline providers via constructor.
+
 No backtesting, no LLM calls, no repeated loops.
 
 Pipeline (starting from an already-completed backtest):
 
     BacktestExecutionResult
-        ↓  ScoringEngine.score()
+        ↓  ScoreProvider.score()
     ScoringResult
-        ↓  AnalysisAgent.analyze()
+        ↓  AnalysisProvider.analyze()
     AnalysisReport
-        ↓  ImprovementPlanner.plan()
+        ↓  ImprovementPlanProvider.plan()
     ImprovementPlan
-        ↓  StrategyMutator.mutate()
+        ↓  MutationProvider.mutate()
     MutationResult → mutated StrategySpec
 
 The orchestrator accepts a pre-run BacktestExecutionResult so it remains
@@ -30,6 +32,12 @@ from src.backtesting.results import BacktestExecutionResult
 from src.improvement.improvement_plan import ImprovementPlan
 from src.improvement.improvement_planner import ImprovementPlanner
 from src.improvement.strategy_mutator import MutationResult, StrategyMutator
+from src.pipeline.interfaces import (
+    AnalysisProvider,
+    ImprovementPlanProvider,
+    MutationProvider,
+    ScoreProvider,
+)
 from src.scoring.score_engine import ScoringEngine, ScoringResult
 
 if TYPE_CHECKING:
@@ -43,10 +51,10 @@ class ImprovementCycleResult:
     Attributes:
         original_spec:    The source StrategySpec (unmodified).
         backtest_result:  BacktestExecutionResult passed into the cycle.
-        scoring_result:   ScoringResult from ScoringEngine.
-        analysis_report:  AnalysisReport from AnalysisAgent.
-        improvement_plan: ImprovementPlan from ImprovementPlanner.
-        mutation_result:  MutationResult from StrategyMutator.
+        scoring_result:   ScoringResult from the score stage.
+        analysis_report:  AnalysisReport from the analysis stage.
+        improvement_plan: ImprovementPlan from the planning stage.
+        mutation_result:  MutationResult from the mutation stage.
         mutated_spec:     The new StrategySpec with applied improvements.
         warnings:         Aggregated warnings from all pipeline stages.
     """
@@ -93,16 +101,82 @@ class ImprovementCycleResult:
         )
 
 
+class _DefaultScoreProvider(ScoreProvider):
+    """Wraps ScoringEngine to satisfy the ScoreProvider interface."""
+
+    def score(
+        self,
+        backtest_result: BacktestExecutionResult,
+        *,
+        benchmark_symbol: str | None = None,
+        benchmark_return_pct: float | None = None,
+    ) -> ScoringResult:
+        return ScoringEngine().score(
+            backtest_result,
+            benchmark_symbol=benchmark_symbol,
+            benchmark_return_pct=benchmark_return_pct,
+        )
+
+
+class _DefaultAnalysisProvider(AnalysisProvider):
+    """Wraps AnalysisAgent to satisfy the AnalysisProvider interface."""
+
+    def analyze(
+        self,
+        strategy_spec: "StrategySpec | None",
+        backtest_result: BacktestExecutionResult,
+        scoring_result: ScoringResult,
+    ) -> AnalysisReport:
+        return AnalysisAgent().analyze(
+            strategy_spec=strategy_spec,
+            backtest_result=backtest_result,
+            scoring_result=scoring_result,
+        )
+
+
+class _DefaultImprovementPlanProvider(ImprovementPlanProvider):
+    """Wraps ImprovementPlanner to satisfy the ImprovementPlanProvider interface."""
+
+    def plan(
+        self,
+        strategy_spec: "StrategySpec | None",
+        backtest_result: BacktestExecutionResult,
+        scoring_result: ScoringResult,
+        analysis_report: AnalysisReport,
+    ) -> ImprovementPlan:
+        return ImprovementPlanner().plan(
+            strategy_spec=strategy_spec,
+            backtest_result=backtest_result,
+            scoring_result=scoring_result,
+            analysis_report=analysis_report,
+        )
+
+
+class _DefaultMutationProvider(MutationProvider):
+    """Wraps StrategyMutator to satisfy the MutationProvider interface."""
+
+    def mutate(
+        self,
+        spec: "StrategySpec",
+        plan: ImprovementPlan,
+    ) -> MutationResult:
+        return StrategyMutator().mutate(spec=spec, plan=plan)
+
+
 class ImprovementCycleOrchestrator:
     """Runs one complete improvement cycle over an existing backtest result.
 
-    Each component is called once in fixed order:
+    Each provider is called once in fixed order:
       score → analyze → plan → mutate
 
     The orchestrator does not execute backtests, call LLMs, or modify
     files. It is a pure in-memory coordinator.
 
-    Usage::
+    Providers are injected via the constructor; pass None to use the
+    built-in rule-based defaults. Injecting custom providers enables
+    testing with fakes and future swapping of implementations.
+
+    Usage (default)::
 
         orchestrator = ImprovementCycleOrchestrator()
         result = orchestrator.run_cycle(
@@ -111,9 +185,40 @@ class ImprovementCycleOrchestrator:
             benchmark_symbol="SPY",
             benchmark_return_pct=46.0,
         )
-        print(result.scoring_result.score)
-        print(result.mutated_spec.version)
+
+    Usage (custom providers)::
+
+        orchestrator = ImprovementCycleOrchestrator(
+            score_provider=MyCustomScorer(),
+            analysis_provider=MyCustomAnalyser(),
+        )
     """
+
+    def __init__(
+        self,
+        score_provider: ScoreProvider | None = None,
+        analysis_provider: AnalysisProvider | None = None,
+        improvement_plan_provider: ImprovementPlanProvider | None = None,
+        mutation_provider: MutationProvider | None = None,
+    ) -> None:
+        self._score_provider: ScoreProvider = (
+            score_provider if score_provider is not None else _DefaultScoreProvider()
+        )
+        self._analysis_provider: AnalysisProvider = (
+            analysis_provider
+            if analysis_provider is not None
+            else _DefaultAnalysisProvider()
+        )
+        self._improvement_plan_provider: ImprovementPlanProvider = (
+            improvement_plan_provider
+            if improvement_plan_provider is not None
+            else _DefaultImprovementPlanProvider()
+        )
+        self._mutation_provider: MutationProvider = (
+            mutation_provider
+            if mutation_provider is not None
+            else _DefaultMutationProvider()
+        )
 
     def run_cycle(
         self,
@@ -137,7 +242,7 @@ class ImprovementCycleOrchestrator:
         warnings: list[str] = []
 
         # 1. Score
-        scoring_result = ScoringEngine().score(
+        scoring_result = self._score_provider.score(
             backtest_result,
             benchmark_symbol=benchmark_symbol,
             benchmark_return_pct=benchmark_return_pct,
@@ -145,7 +250,7 @@ class ImprovementCycleOrchestrator:
         warnings.extend(scoring_result.warnings)
 
         # 2. Analyze
-        analysis_report = AnalysisAgent().analyze(
+        analysis_report = self._analysis_provider.analyze(
             strategy_spec=spec,
             backtest_result=backtest_result,
             scoring_result=scoring_result,
@@ -153,7 +258,7 @@ class ImprovementCycleOrchestrator:
         warnings.extend(analysis_report.warnings)
 
         # 3. Plan improvements
-        improvement_plan = ImprovementPlanner().plan(
+        improvement_plan = self._improvement_plan_provider.plan(
             strategy_spec=spec,
             backtest_result=backtest_result,
             scoring_result=scoring_result,
@@ -162,7 +267,7 @@ class ImprovementCycleOrchestrator:
         warnings.extend(improvement_plan.warnings)
 
         # 4. Mutate
-        mutation_result = StrategyMutator().mutate(
+        mutation_result = self._mutation_provider.mutate(
             spec=spec,
             plan=improvement_plan,
         )
