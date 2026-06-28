@@ -1,4 +1,4 @@
-"""LLM provider interface, prompt contracts, and prompt builders for Strategy Foundry."""
+"""LLM provider interface, prompt contracts, prompt builders, and mock provider."""
 
 from .contracts import (
     HypothesisPromptInput,
@@ -8,6 +8,7 @@ from .contracts import (
     StrategyGenerationInput,
     StrategyGenerationOutput,
 )
+from .mock_provider import MockLLMProvider
 from .prompt_builder import LLMPromptBuilder
 from .provider import LLMMessage, LLMProvider, LLMRequest, LLMResponse
 
@@ -19,6 +20,7 @@ __all__ = [
     "LLMProvider",
     "LLMRequest",
     "LLMResponse",
+    "MockLLMProvider",
     "ResultCritiqueInput",
     "ResultCritiqueOutput",
     "StrategyGenerationInput",
