@@ -369,6 +369,63 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write the AnalysisReport JSON to FILE",
     )
 
+    # plan-improvements
+    plan_p = subparsers.add_parser(
+        "plan-improvements",
+        help=(
+            "Generate a rule-based improvement plan from a BacktestExecutionResult JSON. "
+            "Proposes spec changes only — does not mutate any strategy files."
+        ),
+    )
+    plan_p.add_argument(
+        "result_json_path",
+        metavar="RESULT_JSON",
+        help="Path to execution_result.json produced by run-backtest",
+    )
+    plan_p.add_argument(
+        "--spec-path",
+        default=None,
+        metavar="PATH",
+        help="Path to the StrategySpec JSON (provides strategy name and signal details)",
+    )
+    plan_p.add_argument(
+        "--analysis-json",
+        default=None,
+        metavar="PATH",
+        help="Path to a pre-computed AnalysisReport JSON (skips re-analysis)",
+    )
+    plan_p.add_argument(
+        "--score-json",
+        default=None,
+        metavar="PATH",
+        help="Path to a pre-computed ScoringResult JSON (skips re-scoring)",
+    )
+    plan_p.add_argument(
+        "--benchmark-return",
+        type=float,
+        default=None,
+        metavar="PCT",
+        help="Benchmark total return %% over the backtest period (e.g. 46.0 for +46%%)",
+    )
+    plan_p.add_argument(
+        "--benchmark-symbol",
+        default=None,
+        metavar="SYMBOL",
+        help="Benchmark ticker for comparison (default: from spec.benchmark, or SPY)",
+    )
+    plan_p.add_argument(
+        "--cache-dir",
+        default="data/cache",
+        metavar="DIR",
+        help="Root directory of the parquet cache (default: data/cache/)",
+    )
+    plan_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="Write the ImprovementPlan JSON to FILE",
+    )
+
     # env-check
     subparsers.add_parser(
         "env-check",
@@ -1435,6 +1492,154 @@ def cmd_analyze_backtest(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# plan-improvements
+# ---------------------------------------------------------------------------
+
+
+def cmd_plan_improvements(args: argparse.Namespace) -> int:
+    """Generate a rule-based improvement plan for a BacktestExecutionResult."""
+    from src.analysis import AnalysisAgent
+    from src.analysis.analysis_report import AnalysisReport
+    from src.backtesting.results import BacktestExecutionResult
+    from src.improvement import ImprovementPlanner
+    from src.scoring import ScoringEngine, compute_benchmark_return
+    from src.scoring.score_engine import ScoringResult
+
+    # --- Load execution result ---
+    result_path = Path(args.result_json_path)
+    if not result_path.exists():
+        print(f"Error: File not found — {result_path}", file=sys.stderr)
+        return 1
+    try:
+        execution_result = BacktestExecutionResult.from_dict(
+            json.loads(result_path.read_text())
+        )
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to parse result JSON — {exc}", file=sys.stderr)
+        return 1
+
+    # --- Load spec (optional) ---
+    spec = None
+    if args.spec_path is not None:
+        spec_file = Path(args.spec_path)
+        if not spec_file.exists():
+            print(f"Error: Spec file not found — {spec_file}", file=sys.stderr)
+            return 1
+        try:
+            spec = load_strategy_spec(spec_file)
+        except (KeyError, ValueError) as exc:
+            print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+            return 1
+
+    # --- Resolve benchmark symbol: explicit flag > spec.benchmark > "SPY" ---
+    benchmark_symbol = (
+        args.benchmark_symbol
+        or (spec.benchmark if spec is not None else None)
+        or "SPY"
+    )
+
+    # --- Resolve benchmark return ---
+    benchmark_return_pct = args.benchmark_return
+    if benchmark_return_pct is None and spec is not None:
+        benchmark_return_pct = compute_benchmark_return(
+            symbol=benchmark_symbol,
+            cache_dir=args.cache_dir,
+            start_date=spec.in_sample_start,
+            end_date=spec.out_of_sample_end,
+        )
+        if benchmark_return_pct is None:
+            print(
+                f"Warning: No cached data for {benchmark_symbol}; "
+                "benchmark comparison skipped.",
+                file=sys.stderr,
+            )
+
+    # --- Scoring result ---
+    if args.score_json is not None:
+        score_file = Path(args.score_json)
+        if not score_file.exists():
+            print(f"Error: Score JSON not found — {score_file}", file=sys.stderr)
+            return 1
+        try:
+            scoring_result = ScoringResult.from_dict(json.loads(score_file.read_text()))
+        except (KeyError, ValueError) as exc:
+            print(f"Error: Failed to parse score JSON — {exc}", file=sys.stderr)
+            return 1
+    else:
+        scoring_result = ScoringEngine().score(
+            execution_result,
+            benchmark_symbol=benchmark_symbol,
+            benchmark_return_pct=benchmark_return_pct,
+        )
+
+    # --- Analysis report ---
+    if args.analysis_json is not None:
+        analysis_file = Path(args.analysis_json)
+        if not analysis_file.exists():
+            print(f"Error: Analysis JSON not found — {analysis_file}", file=sys.stderr)
+            return 1
+        try:
+            analysis_report = AnalysisReport.from_dict(
+                json.loads(analysis_file.read_text())
+            )
+        except (KeyError, ValueError) as exc:
+            print(f"Error: Failed to parse analysis JSON — {exc}", file=sys.stderr)
+            return 1
+    else:
+        analysis_report = AnalysisAgent().analyze(spec, execution_result, scoring_result)
+
+    # --- Generate plan ---
+    plan = ImprovementPlanner().plan(
+        spec, execution_result, scoring_result, analysis_report
+    )
+
+    # --- Print ---
+    print(f"Improvement Plan — {plan.source_strategy_name}")
+    print()
+    status_label = "PASS" if plan.source_passed else "FAIL"
+    print(f"Source Score:      {plan.source_score:.1f} / 100  ({status_label})")
+    print(f"Expected Impact:   {plan.expected_overall_impact.upper()}")
+    print(f"Confidence:        {plan.confidence_score:.2f}")
+    print()
+
+    print("Rationale:")
+    for sentence in plan.rationale.split(". "):
+        sentence = sentence.strip()
+        if sentence:
+            print(f"  {sentence}{'.' if not sentence.endswith('.') else ''}")
+    print()
+
+    if plan.changes:
+        print(f"Changes ({len(plan.changes)}):")
+        for i, change in enumerate(plan.changes, 1):
+            old_repr = repr(change.old_value) if change.old_value is not None else "none"
+            new_repr = repr(change.proposed_value)
+            print(f"  {i}. {change.field_path}: {old_repr} → {new_repr}")
+            print(f"     Reason: {change.reason}")
+            if i < len(plan.changes):
+                print()
+        print()
+    else:
+        print("Changes:  None")
+        print()
+
+    if plan.warnings:
+        print(f"Warnings ({len(plan.warnings)}):")
+        for w in plan.warnings:
+            print(f"  • {w}")
+        print()
+
+    # --- Save ---
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(plan.to_dict(), indent=2))
+        print(f"Plan saved: {out_path}")
+
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # env-check
 # ---------------------------------------------------------------------------
 
@@ -1526,6 +1731,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_score_backtest(args)
     if args.command == "analyze-backtest":
         return cmd_analyze_backtest(args)
+    if args.command == "plan-improvements":
+        return cmd_plan_improvements(args)
     if args.command == "env-check":
         return cmd_env_check()
 

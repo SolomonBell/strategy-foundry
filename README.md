@@ -966,6 +966,151 @@ report_path.write_text(json.dumps(report.to_dict(), indent=2))
 
 ---
 
+### `plan-improvements` — Rule-based improvement planner (Phase 5C)
+
+```bash
+python -m src.cli plan-improvements lean-workspace/output/execution_result.json \
+    --spec-path examples/specs/spy_momentum_demo.json \
+    --output improvement_plan.json
+```
+
+```
+Improvement Plan — spy-momentum-demo-v1
+
+Source Score:      27.0 / 100  (FAIL)
+Expected Impact:   HIGH
+Confidence:        0.40
+
+Rationale:
+  Strategy scored 27/100 (failed).
+  Primary issues identified: low trade count (4); excessive drawdown (34.0%); low Sharpe ratio (0.26); benchmark underperformance (-43.1%); low CAGR (4.9%).
+  6 improvement(s) proposed to address these weaknesses.
+
+Changes (6):
+  1. signals[0].lookback: 50 → 35
+     Reason: Low trade count (4); reducing lookback from 50 to 35 generates more frequent crossover signals and reduces indicator lag
+
+  2. signals[1].lookback: 200 → 140
+     Reason: Low trade count (4); reducing lookback from 200 to 140 generates more frequent crossover signals and reduces indicator lag
+
+  3. stop_loss_pct: -0.12 → -0.08
+     Reason: Max drawdown (34.0%) exceeds the 30% threshold; a tighter per-trade stop-loss limits losses before they compound into large portfolio drawdowns
+
+  4. entry_rules: '...' → 'Append a trend-strength or volatility filter...'
+     Reason: Sharpe ratio (0.26) is below 0.50; filtering low-quality signal entries should reduce volatility relative to returns
+
+  5. entry_rules: '...' → 'Append a market regime filter...'
+     Reason: Strategy underperformed SPY by 43.1%; a regime filter avoids taking positions during adverse market conditions
+
+  6. universe: ['SPY'] → 'Review the current universe...'
+     Reason: CAGR of 4.9% is below 3%...
+
+Warnings (1):
+  • Very low trade count (4); proposals have limited statistical support.
+```
+
+**What the improvement planner does:**
+
+The `ImprovementPlanner` reads a `(StrategySpec, BacktestExecutionResult, ScoringResult, AnalysisReport)` quad and produces an `ImprovementPlan` — a list of structured, named change proposals keyed to specific failing metrics.
+
+Each `ImprovementChange` records:
+- `field_path`: the StrategySpec field targeted (e.g. `"stop_loss_pct"`, `"signals[0].lookback"`)
+- `old_value`: the current value in the spec (or `None` if absent)
+- `proposed_value`: the recommended change or advisory description
+- `reason`: the metric-driven explanation for the change
+- `expected_impact`: what improvement the change is expected to deliver
+- `confidence`: planner's confidence (0.0–1.0) that this change will help
+
+**Rules (all deterministic):**
+
+| Rule | Condition | Proposed Change |
+|---|---|---|
+| Low trade count | `total_trades < 10` | Reduce SMA-style signal lookbacks by ~30% (min: 5) |
+| High drawdown | `max_drawdown_pct > 30%` | Tighten `stop_loss_pct` to `-0.08` |
+| Low Sharpe | `sharpe_ratio < 0.50` | Append trend-strength or volatility filter to entry rules |
+| Benchmark underperformance | `excess_return_pct < 0` | Append 200-day benchmark regime filter to entry rules |
+| Low CAGR | `cagr_pct < 3%` | Expand or review trading universe |
+
+**Why it is deterministic for now:**
+
+Phase 5C applies pure rule thresholds — no randomness, no LLM calls, no online lookups. Calling `plan()` twice with identical inputs produces identical change proposals (only `id` and `generated_at` change). This makes the planner easy to test, version, and audit.
+
+**How this prepares for future AI-based improvement agents:**
+
+The `ImprovementPlan` is designed as a structured brief for a future Claude/Gemini improvement agent (Phase 6+). Each change is a named, typed proposal with explicit reasoning — not free-form text. A language model can read the plan, validate each proposal against domain knowledge, synthesize cross-rule interactions, and produce a refined or expanded set of changes. The deterministic phase runs first to ground the LLM in metric reality; the LLM layer adds domain-informed refinement on top.
+
+> **Important:** The planner proposes changes only. It does **not** mutate the original `StrategySpec`, write any new files, or run any backtests. To apply a proposal, the user must manually update their spec JSON and re-run the pipeline.
+
+**Options**
+
+```bash
+python -m src.cli plan-improvements RESULT_JSON \
+    --spec-path PATH \          # StrategySpec JSON (signal details, benchmark, stop-loss)
+    --analysis-json PATH \      # pre-computed AnalysisReport JSON (optional)
+    --score-json PATH \         # pre-computed ScoringResult JSON (optional)
+    --benchmark-return 46.2 \   # benchmark total return % (optional)
+    --benchmark-symbol SPY \    # benchmark ticker (default: from spec.benchmark, or SPY)
+    --cache-dir data/cache \    # parquet cache root (default: data/cache/)
+    --output improvement_plan.json   # save ImprovementPlan JSON (optional)
+```
+
+When `--analysis-json` and `--score-json` are omitted, the planner scores and analyses the result automatically before generating the plan.
+
+**Full pipeline** (fetch → convert → backtest → score → analyse → plan):
+
+```bash
+# 1. Download data
+python -m src.cli fetch-data SPY --start 2015-01-05 --end 2024-12-31
+
+# 2. Convert to LEAN format
+python -m src.cli convert-data SPY --workspace-dir lean-workspace
+
+# 3. Run the backtest
+python -m src.cli run-backtest examples/specs/spy_momentum_demo.json
+#   → writes lean-workspace/.../execution_result.json
+
+# 4. Score
+python -m src.cli score-backtest lean-workspace/.../execution_result.json \
+    --spec-path examples/specs/spy_momentum_demo.json
+
+# 5. Analyse
+python -m src.cli analyze-backtest lean-workspace/.../execution_result.json \
+    --spec-path examples/specs/spy_momentum_demo.json \
+    --output analysis_report.json
+
+# 6. Plan improvements
+python -m src.cli plan-improvements lean-workspace/.../execution_result.json \
+    --spec-path examples/specs/spy_momentum_demo.json \
+    --analysis-json analysis_report.json \
+    --output improvement_plan.json
+```
+
+**Programmatic access**
+
+```python
+from src.analysis import AnalysisAgent
+from src.backtesting.results import BacktestExecutionResult
+from src.improvement import ImprovementPlanner
+from src.scoring import ScoringEngine
+
+execution_result = BacktestExecutionResult.from_dict(json.loads(result_path.read_text()))
+scoring_result = ScoringEngine().score(execution_result, benchmark_return_pct=46.2)
+analysis_report = AnalysisAgent().analyze(spec, execution_result, scoring_result)
+
+plan = ImprovementPlanner().plan(spec, execution_result, scoring_result, analysis_report)
+
+print(f"Impact:     {plan.expected_overall_impact}")
+print(f"Confidence: {plan.confidence_score:.2f}")
+for change in plan.changes:
+    print(f"  {change.field_path}: {change.old_value!r} → {change.proposed_value!r}")
+    print(f"    {change.reason}")
+
+# Persist
+plan_path.write_text(json.dumps(plan.to_dict(), indent=2))
+```
+
+---
+
 ## Documentation
 
 - [System Design](docs/system-design.md) — Core pipeline, data models, and design principles
