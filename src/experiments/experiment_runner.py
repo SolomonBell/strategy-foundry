@@ -1,6 +1,8 @@
 """ExperimentRunner — full single-experiment pipeline.
 
 Phase 6B: coordinates BacktestRunner + ImprovementCycleOrchestrator.
+Phase 6E: optional ExperimentHistoryStore for lineage persistence.
+
 No autonomous looping, no LLMs, no repeated cycles.
 
 Pipeline:
@@ -10,7 +12,7 @@ Pipeline:
     BacktestExecutionResult
         ↓  ImprovementCycleOrchestrator.run_cycle()
     ImprovementCycleResult
-        ↓
+        ↓  (ExperimentHistory.add_experiment_result — when store provided)
     ExperimentRunResult
 
 The runner does not duplicate scoring, analysis, planning, or mutation
@@ -31,6 +33,7 @@ from src.pipeline.interfaces import BacktestRunner
 
 if TYPE_CHECKING:
     from src.core.models import StrategySpec
+    from src.experiments.experiment_history_store import ExperimentHistoryStore
 
 
 @dataclass
@@ -80,23 +83,39 @@ class ExperimentRunResult:
 class ExperimentRunner:
     """Runs a complete single experiment: backtest → improve.
 
-    Accepts a BacktestRunner and an optional ImprovementCycleOrchestrator.
-    When no orchestrator is supplied the default rule-based pipeline is used.
+    Accepts a BacktestRunner, an optional ImprovementCycleOrchestrator, and an
+    optional ExperimentHistoryStore. When no orchestrator is supplied the
+    default rule-based pipeline is used. When no history store is supplied
+    no lineage is persisted.
+
+    When a history store is provided, each call to ``run()`` will:
+      1. Load the existing history from disk.
+      2. Register the source spec as a root node if not already present.
+      3. Run the backtest and improvement cycle.
+      4. Append the run result to the history.
+      5. Persist the updated history atomically.
 
     The runner does not loop, does not call LLMs, and does not mutate the
     original StrategySpec.
 
-    Usage::
+    Usage (without history)::
 
         runner = ExperimentRunner(backtest_runner=my_runner)
         result = runner.run(spec, benchmark_symbol="SPY", benchmark_return=46.0)
-        print(result.mutated_spec.version)
+
+    Usage (with history persistence)::
+
+        store = ExperimentHistoryStore("data/history.json")
+        runner = ExperimentRunner(backtest_runner=my_runner, history_store=store)
+        result = runner.run(spec)
+        # history.json is updated automatically
     """
 
     def __init__(
         self,
         backtest_runner: BacktestRunner,
         improvement_cycle_orchestrator: ImprovementCycleOrchestrator | None = None,
+        history_store: "ExperimentHistoryStore | None" = None,
     ) -> None:
         self._backtest_runner = backtest_runner
         self._orchestrator = (
@@ -104,6 +123,7 @@ class ExperimentRunner:
             if improvement_cycle_orchestrator is not None
             else ImprovementCycleOrchestrator()
         )
+        self._history_store = history_store
 
     def run(
         self,
@@ -114,6 +134,9 @@ class ExperimentRunner:
     ) -> ExperimentRunResult:
         """Run backtest then improvement cycle for *spec*.
 
+        When a history store was provided at construction, the run is recorded
+        in the lineage graph and the graph is persisted before returning.
+
         Args:
             spec:             Source StrategySpec (never mutated).
             benchmark_symbol: Ticker for benchmark comparison (e.g. "SPY").
@@ -122,6 +145,14 @@ class ExperimentRunner:
         Returns:
             ExperimentRunResult with all pipeline artifacts and warnings.
         """
+        # Load history before running so any exception during the pipeline
+        # leaves the on-disk history unchanged.
+        history = None
+        if self._history_store is not None:
+            history = self._history_store.load()
+            if not history.is_registered(spec.id):
+                history.add_root(spec)
+
         warnings: list[str] = []
 
         # 1. Backtest
@@ -145,10 +176,17 @@ class ExperimentRunner:
                 seen.add(w)
                 unique_warnings.append(w)
 
-        return ExperimentRunResult(
+        run_result = ExperimentRunResult(
             spec=spec,
             backtest_result=backtest_result,
             improvement_cycle_result=cycle_result,
             mutated_spec=cycle_result.mutated_spec,
             warnings=unique_warnings,
         )
+
+        # 3. Record and persist lineage (only reached if pipeline succeeded)
+        if history is not None and self._history_store is not None:
+            history.add_experiment_result(run_result)
+            self._history_store.save(history)
+
+        return run_result

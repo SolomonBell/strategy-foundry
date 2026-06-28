@@ -281,6 +281,10 @@ class ExperimentHistory:
             raise KeyError(f"Strategy '{strategy_id}' is not registered.")
         return self._nodes[self._node_by_strategy[strategy_id]]
 
+    def is_registered(self, strategy_id: str) -> bool:
+        """Return True if *strategy_id* has been added to this history."""
+        return strategy_id in self._node_by_strategy
+
     def nodes(self) -> list[ExperimentNode]:
         """Return all nodes in insertion order."""
         return list(self._nodes)
