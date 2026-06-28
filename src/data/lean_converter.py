@@ -3,17 +3,23 @@
 Phase 4B: data conversion only.  This module does NOT download data,
 call the QuantConnect API, or require credentials of any kind.
 
-LEAN daily equity format
-------------------------
+LEAN daily equity format (source: QuantConnect/Lean Common/Util/LeanData.cs)
+-----------------------------------------------------------------------------
 File location (workspace-relative): data/equity/usa/daily/{symbol_lower}.zip
 ZIP contents: a single CSV named {symbol_lower}.csv
 
 CSV format (no header row):
-  {ms_since_epoch},{open_scaled},{high_scaled},{low_scaled},{close_scaled},{volume}
+  {date},{open_scaled},{high_scaled},{low_scaled},{close_scaled},{volume}
 
-  - ms_since_epoch: milliseconds since Unix epoch, midnight UTC of the bar date
+  - date:            "yyyyMMdd HH:mm" string, midnight (00:00) of the bar date
+                     (e.g. "20150105 00:00").  Source: DateFormat.TwelveCharacter
+                     used in TradeBar.Reader() via DateTime.ParseExact().
   - open/high/low/close: price * 10,000, rounded to integer (e.g. $204.00 → 2040000)
-  - volume: rounded to integer, unscaled
+                     Source: LeanData.Scale() = value * 10_000
+  - volume:          integer, unscaled
+
+Verified against: LeanDataTests.cs line 909:
+  "20160218 00:00,10000,20000,30000,40000,5"
 
 Usage
 -----
@@ -69,16 +75,16 @@ def _df_to_lean_csv(df: pd.DataFrame) -> str:
 
     df = df.sort_index()
 
-    # Milliseconds since Unix epoch (midnight UTC).
-    # We cast to datetime64[ms] explicitly so the result is always in
-    # milliseconds regardless of the index's internal resolution (pandas 3.x
-    # may store daily DatetimeIndexes as microseconds or seconds rather than
-    # nanoseconds, making a raw astype("int64") // 1_000_000 incorrect).
-    ms = df.index.astype("datetime64[ms]").astype("int64").values
+    # Date column: "yyyyMMdd HH:mm" with 00:00 for daily bars.
+    # This is DateFormat.TwelveCharacter from LEAN's Global.cs and is what
+    # TradeBar.Reader() passes to DateTime.ParseExact() for daily/hourly data.
+    # Using strftime on a tz-naive midnight DatetimeIndex yields "YYYYMMDD 00:00"
+    # which is exactly what LEAN's LeanDataTests.cs confirms (e.g. "20160218 00:00").
+    date_strs = df.index.strftime("%Y%m%d %H:%M")
 
     out = pd.DataFrame(
         {
-            "ms":     ms,
+            "date":   date_strs,
             "open":   (df["open"].values   * _PRICE_SCALE).round().astype("int64"),
             "high":   (df["high"].values   * _PRICE_SCALE).round().astype("int64"),
             "low":    (df["low"].values    * _PRICE_SCALE).round().astype("int64"),

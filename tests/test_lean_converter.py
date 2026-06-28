@@ -101,52 +101,83 @@ def test_to_lean_csv_has_six_columns_per_row():
 def test_to_lean_csv_no_header_row():
     df = _make_df(rows=1)
     csv = _df_to_lean_csv(df)
-    first_line = csv.splitlines()[0]
-    # First column must be numeric (ms timestamp), not a header label
-    assert first_line.split(",")[0].isdigit()
+    first_col = csv.splitlines()[0].split(",")[0]
+    # First column is a date string like "20150105 00:00", not a header label
+    assert first_col != "date"
+    assert first_col[0].isdigit()
 
 
 def test_to_lean_csv_adj_close_not_in_output():
     df = _make_df(rows=1)
     assert "adj_close" in df.columns
     csv = _df_to_lean_csv(df)
-    # CSV must have exactly 6 columns: ms, open, high, low, close, volume
+    # CSV must have exactly 6 columns: date, open, high, low, close, volume
     row = _parse_rows(csv)[0]
     assert len(row) == 6
 
 
 # ---------------------------------------------------------------------------
-# _df_to_lean_csv — timestamp
+# _df_to_lean_csv — date format (LEAN spec: DateFormat.TwelveCharacter = "yyyyMMdd HH:mm")
 # ---------------------------------------------------------------------------
 
 
-def test_to_lean_csv_timestamp_is_ms_since_epoch():
-    # 2015-01-05 00:00:00 UTC → 1420416000000 ms
+def test_to_lean_csv_date_format_is_yyyymmdd_hhmm():
+    """LEAN expects 'yyyyMMdd HH:mm', verified against LeanDataTests.cs."""
     df = _make_df(rows=1, start="2015-01-05")
     csv = _df_to_lean_csv(df)
-    ms = int(_parse_rows(csv)[0][0])
-    assert ms == 1420416000000
+    date_col = _parse_rows(csv)[0][0]
+    assert date_col == "20150105 00:00"
 
 
-def test_to_lean_csv_timestamp_second_row():
-    # 2015-01-06 (next business day after 2015-01-05) → 2015-01-06 midnight UTC
+def test_to_lean_csv_date_format_second_row():
+    """Each row carries the correct date for its bar."""
     df = _make_df(rows=2, start="2015-01-05")
     csv = _df_to_lean_csv(df)
     rows = _parse_rows(csv)
-    ms_row0 = int(rows[0][0])
-    ms_row1 = int(rows[1][0])
-    # 2015-01-06 is one business day later; ms difference = 86400000 (1 day)
-    assert ms_row1 - ms_row0 == 86_400_000
+    assert rows[0][0] == "20150105 00:00"
+    assert rows[1][0] == "20150106 00:00"  # next business day
+
+
+def test_to_lean_csv_date_format_matches_lean_test_case():
+    """Exact match against the LEAN test case from LeanDataTests.cs:
+    TradeBar(2016-02-18, SPY, open=1, high=2, low=3, close=4, vol=5, 1-day)
+    → '20160218 00:00,10000,20000,30000,40000,5'
+    """
+    index = pd.DatetimeIndex(["2016-02-18"], name="date")
+    df = pd.DataFrame(
+        {"open": [1.0], "high": [2.0], "low": [3.0], "close": [4.0], "volume": [5.0]},
+        index=index,
+    )
+    csv = _df_to_lean_csv(df)
+    row = csv.strip()
+    assert row == "20160218 00:00,10000,20000,30000,40000,5"
+
+
+def test_to_lean_csv_date_is_14_characters():
+    """'yyyyMMdd HH:mm' = 14 characters."""
+    df = _make_df(rows=1)
+    csv = _df_to_lean_csv(df)
+    date_col = _parse_rows(csv)[0][0]
+    assert len(date_col) == 14
+
+
+def test_to_lean_csv_date_ends_with_00_00():
+    """Daily bars always have midnight time component."""
+    df = _make_df(rows=3)
+    csv = _df_to_lean_csv(df)
+    for row in _parse_rows(csv):
+        assert row[0].endswith(" 00:00"), f"Unexpected time in date: {row[0]!r}"
 
 
 def test_to_lean_csv_sorted_by_date():
-    # Build an unsorted DataFrame
+    """Unsorted input is sorted in output."""
     df = _make_df(rows=5, start="2015-01-05")
     df_reversed = df.iloc[::-1].copy()
     csv = _df_to_lean_csv(df_reversed)
     rows = _parse_rows(csv)
-    ms_values = [int(r[0]) for r in rows]
-    assert ms_values == sorted(ms_values)
+    date_values = [r[0] for r in rows]
+    # "yyyyMMdd HH:mm" strings sort lexicographically in chronological order
+    assert date_values == sorted(date_values)
 
 
 # ---------------------------------------------------------------------------
@@ -201,16 +232,18 @@ def test_to_lean_csv_fractional_price_rounded():
     )
     csv = _df_to_lean_csv(df)
     row = _parse_rows(csv)[0]
-    # Must be integers
-    for col in row:
+    # Columns 1-5 (open, high, low, close, volume) must be integers
+    # Column 0 is the date string "yyyyMMdd HH:mm"
+    for col in row[1:]:
         assert col.strip().lstrip("-").isdigit(), f"Non-integer column: {col}"
 
 
-def test_to_lean_csv_all_columns_are_integers():
+def test_to_lean_csv_price_volume_columns_are_integers():
+    """Columns 1-5 (OHLCV) must be integer strings; column 0 is the date."""
     df = _make_df(rows=3)
     csv = _df_to_lean_csv(df)
     for row in _parse_rows(csv):
-        for val in row:
+        for val in row[1:]:
             assert val.strip().lstrip("-").isdigit(), f"Non-integer value: {val!r}"
 
 
