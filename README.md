@@ -404,6 +404,37 @@ python -m src.cli validate-spec examples/specs/spy_momentum_demo.json
 python -m src.cli show-spec examples/specs/spy_momentum_demo.json
 ```
 
+**Check local environment**
+
+```bash
+python -m src.cli env-check
+# Environment Check — Strategy Foundry
+# ======================================
+#
+#   PASS  Python version              3.13.7
+#   FAIL  Docker installed            Not found
+#           Install Docker Desktop: https://www.docker.com/products/docker-desktop
+#   FAIL  Docker running              Docker not installed
+#   WARN  lean CLI                    Not installed
+#           Required for Phase 3B backtesting. Install: pip install lean
+#   PASS  git                         git version 2.48.1
+#   PASS  Project root writable       /Users/you/foundry-script
+#   PASS  generated/ git-ignored      Ignored by .gitignore
+#   PASS  experiments/ git-ignored    Ignored by .gitignore
+#
+# --------------------------------------
+#
+# 5 passed · 1 warning(s) · 2 failed
+```
+
+`env-check` never installs anything and never starts services. Exit code is 0 if no checks fail (warnings are non-blocking), 1 if any check fails.
+
+| Status | Meaning |
+|---|---|
+| `PASS` | Check succeeded. |
+| `WARN` | Non-blocking issue (e.g., lean not yet installed — only needed for Phase 3B). |
+| `FAIL` | Blocking issue that must be resolved before that feature can work. |
+
 **Available options**
 
 ```

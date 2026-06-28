@@ -38,6 +38,7 @@ from src.core.models import (
 from src.backtesting import available_engines as available_backtest_engines
 from src.backtesting import get_engine as get_backtest_engine
 from src.compiler import CompilationError, StrategyCompiler
+from src.environment import CheckStatus, run_all_checks
 from src.database import ExperimentStore
 from src.generators import available_targets, get_generator
 from src.strategies import StrategySpecValidator, load_strategy_spec
@@ -148,6 +149,12 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "backtest-engines",
         help="List available backtesting engines and their executable status",
+    )
+
+    # env-check
+    subparsers.add_parser(
+        "env-check",
+        help="Check that the local environment is ready for Strategy Foundry",
     )
 
     # help (explicit subcommand — same as --help but friendlier)
@@ -586,6 +593,60 @@ def cmd_backtest_engines() -> int:
 
 
 # ---------------------------------------------------------------------------
+# env-check
+# ---------------------------------------------------------------------------
+
+_STATUS_LABEL = {
+    CheckStatus.PASS: "PASS",
+    CheckStatus.WARN: "WARN",
+    CheckStatus.FAIL: "FAIL",
+}
+
+# Column widths for the report table.
+_NAME_WIDTH = 26
+_STATUS_WIDTH = 4
+
+
+def cmd_env_check() -> int:
+    """Run all environment checks and print a PASS/WARN/FAIL report."""
+    project_root = Path(__file__).resolve().parent.parent
+    results = run_all_checks(project_root=project_root)
+
+    print("Environment Check — Strategy Foundry")
+    print("=" * 38)
+    print()
+
+    for r in results:
+        label = _STATUS_LABEL[r.status]
+        print(f"  {label:<{_STATUS_WIDTH}}  {r.name:<{_NAME_WIDTH}}  {r.message}")
+        if r.detail and r.status in (CheckStatus.WARN, CheckStatus.FAIL):
+            print(f"          {r.detail}")
+
+    n_pass = sum(1 for r in results if r.status == CheckStatus.PASS)
+    n_warn = sum(1 for r in results if r.status == CheckStatus.WARN)
+    n_fail = sum(1 for r in results if r.status == CheckStatus.FAIL)
+
+    print()
+    print("-" * 38)
+    print()
+    print(f"{n_pass} passed · {n_warn} warning(s) · {n_fail} failed")
+    print()
+
+    if n_fail == 0 and n_warn == 0:
+        print("Environment is ready.")
+    elif n_fail == 0:
+        print("Environment is ready with warnings. Review warnings above.")
+    else:
+        failed_names = [r.name for r in results if r.status == CheckStatus.FAIL]
+        print(
+            f"Fix {n_fail} failed check(s) before running backtests: "
+            + ", ".join(failed_names)
+        )
+
+    return 0 if n_fail == 0 else 1
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -609,6 +670,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_generate_code(args)
     if args.command == "backtest-engines":
         return cmd_backtest_engines()
+    if args.command == "env-check":
+        return cmd_env_check()
 
     # All other commands require the experiment store
     store = ExperimentStore(base_dir=args.experiments_dir)
