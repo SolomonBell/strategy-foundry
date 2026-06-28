@@ -35,8 +35,10 @@ from src.core.models import (
     SignalDefinition,
     StrategySpec,
 )
+from src.backtesting import LeanBacktestEngine
 from src.backtesting import available_engines as available_backtest_engines
 from src.backtesting import get_engine as get_backtest_engine
+from src.backtesting.lean_engine import lean_cli_available, lean_docker_image_available
 from src.compiler import CompilationError, StrategyCompiler
 from src.environment import CheckStatus, run_all_checks
 from src.database import ExperimentStore
@@ -165,6 +167,38 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "backtest-engines",
         help="List available backtesting engines and their executable status",
+    )
+
+    # run-backtest
+    run_bt_p = subparsers.add_parser(
+        "run-backtest",
+        help="Generate a LEAN project from a StrategySpec and run it with the lean CLI",
+    )
+    run_bt_p.add_argument("spec_path", metavar="PATH", help="Path to the StrategySpec JSON file")
+    run_bt_p.add_argument(
+        "--workspace-dir",
+        default="lean-workspace",
+        metavar="DIR",
+        help="LEAN workspace directory containing lean.json (default: lean-workspace/)",
+    )
+    run_bt_p.add_argument(
+        "--output-dir",
+        default=None,
+        metavar="DIR",
+        help="Directory for generated LEAN projects (default: <workspace-dir>/projects/)",
+    )
+    run_bt_p.add_argument(
+        "--no-pull",
+        action="store_true",
+        default=False,
+        help="Skip pulling the latest LEAN Docker image before running",
+    )
+    run_bt_p.add_argument(
+        "--timeout",
+        type=int,
+        default=600,
+        metavar="SECONDS",
+        help="Backtest subprocess timeout in seconds (default: 600)",
     )
 
     # env-check
@@ -647,13 +681,130 @@ def cmd_backtest_engines() -> int:
         label = "executable" if engine.is_executable else "non-executable"
         print(f"  {name:<24} [{label}]")
     print()
-    print(
-        "To integrate an execution engine, see docs/roadmap.md (Phase 3B and beyond)."
-    )
-    print(
-        "Note: No engines are currently executable. LEAN integration is planned for Phase 3B."
-    )
+    print("To run a backtest: python -m src.cli run-backtest <spec.json>")
+    print("Note: lean engine requires Docker and the lean CLI. Run 'env-check' first.")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# run-backtest
+# ---------------------------------------------------------------------------
+
+
+def cmd_run_backtest(args: argparse.Namespace) -> int:
+    """Full pipeline: StrategySpec → StrategyIR → LEAN project → lean backtest."""
+    path = Path(args.spec_path)
+
+    # Pre-flight checks
+    if not lean_cli_available():
+        print(
+            "Error: lean CLI not found. Install with: pip install lean",
+            file=sys.stderr,
+        )
+        return 1
+
+    # Load and compile spec
+    try:
+        spec = load_strategy_spec(path)
+    except FileNotFoundError:
+        print(f"Error: File not found — {path}", file=sys.stderr)
+        return 1
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        ir = StrategyCompiler().compile(spec)
+    except CompilationError as exc:
+        print("Compilation failed\n", file=sys.stderr)
+        for err in exc.errors:
+            print(f"  • {err}", file=sys.stderr)
+        return 1
+
+    # Generate LEAN project
+    from src.generators.lean import LeanProjectGenerator
+
+    gc = LeanProjectGenerator().generate(ir)
+    if gc.warnings:
+        for warn in gc.warnings:
+            print(f"Warning: {warn}", file=sys.stderr)
+
+    workspace_dir = Path(args.workspace_dir).resolve()
+    projects_dir = Path(args.output_dir).resolve() if args.output_dir else None
+
+    engine = LeanBacktestEngine(
+        workspace_dir=workspace_dir,
+        projects_dir=projects_dir,
+        no_pull=args.no_pull,
+        timeout=args.timeout,
+    )
+
+    print(f"Preparing LEAN project for: {ir.spec_name}")
+    engine.prepare(ir, gc)
+
+    print(f"Workspace:       {workspace_dir}")
+    print(f"Project:         {engine._project_dir}")
+    print(f"Output:          {engine._output_dir}")
+    print()
+
+    if not lean_docker_image_available():
+        print(
+            "Note: quantconnect/lean Docker image not found locally. "
+            "lean will pull it on first run (≈5 GB)."
+        )
+        print()
+
+    print("Running backtest (this may take several minutes)...")
+    try:
+        engine.run()
+    except Exception as exc:
+        print(f"Error: Backtest subprocess failed — {exc}", file=sys.stderr)
+        return 1
+
+    result = engine.collect_results()
+    engine.cleanup()
+
+    # Print result summary
+    status_label = result.status.value.upper()
+    print(f"\nBacktest {status_label}")
+    print()
+
+    if result.metrics:
+        print("Statistics:")
+        metric_labels = {
+            "total_trades":      "Total Trades",
+            "net_profit_pct":    "Net Profit",
+            "cagr_pct":          "CAGR",
+            "sharpe_ratio":      "Sharpe Ratio",
+            "max_drawdown_pct":  "Max Drawdown",
+        }
+        for key, label in metric_labels.items():
+            if key in result.metrics:
+                val = result.metrics[key]
+                if key in ("net_profit_pct", "cagr_pct", "max_drawdown_pct"):
+                    print(f"  {label:<22}  {val:.2f}%")
+                elif key == "total_trades":
+                    print(f"  {label:<22}  {int(val)}")
+                else:
+                    print(f"  {label:<22}  {val:.4f}")
+    else:
+        print("No statistics parsed. Check output directory for result files.")
+
+    if result.warnings:
+        print()
+        for warn in result.warnings:
+            print(f"  Warning: {warn}", file=sys.stderr)
+
+    if result.errors:
+        print()
+        for err in result.errors:
+            print(f"  Error: {err}", file=sys.stderr)
+
+    if result.artifacts.get("result_json"):
+        print()
+        print(f"Result file: {result.artifacts['result_json']}")
+
+    return 0 if result.status.value == "completed" else 1
 
 
 # ---------------------------------------------------------------------------
@@ -736,6 +887,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_generate_lean_project(args)
     if args.command == "backtest-engines":
         return cmd_backtest_engines()
+    if args.command == "run-backtest":
+        return cmd_run_backtest(args)
     if args.command == "env-check":
         return cmd_env_check()
 

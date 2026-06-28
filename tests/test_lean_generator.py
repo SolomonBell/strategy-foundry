@@ -145,23 +145,30 @@ def test_detect_sma_signals_empty():
 
 
 def test_resolution_daily():
-    assert _resolution_from_frequency("daily") == "Resolution.Daily"
+    assert _resolution_from_frequency("daily") == "Resolution.DAILY"
 
 
 def test_resolution_daily_case_insensitive():
-    assert _resolution_from_frequency("Daily") == "Resolution.Daily"
+    assert _resolution_from_frequency("Daily") == "Resolution.DAILY"
 
 
 def test_resolution_minute():
-    assert _resolution_from_frequency("minute") == "Resolution.Minute"
+    assert _resolution_from_frequency("minute") == "Resolution.MINUTE"
 
 
 def test_resolution_hour():
-    assert _resolution_from_frequency("hourly") == "Resolution.Hour"
+    assert _resolution_from_frequency("hourly") == "Resolution.HOUR"
 
 
 def test_resolution_unknown_defaults_to_daily():
-    assert _resolution_from_frequency("quarterly") == "Resolution.Daily"
+    assert _resolution_from_frequency("quarterly") == "Resolution.DAILY"
+
+
+def test_resolution_uses_uppercase_style():
+    for freq in ["daily", "minute", "hourly", "tick"]:
+        val = _resolution_from_frequency(freq)
+        suffix = val.split(".")[1]
+        assert suffix == suffix.upper(), f"Expected uppercase suffix for {freq}, got {suffix}"
 
 
 # ---------------------------------------------------------------------------
@@ -175,16 +182,14 @@ def test_build_config_json_language():
     assert cfg["algorithm-language"] == "Python"
 
 
-def test_build_config_json_algorithm_type():
+def test_build_config_json_has_parameters():
     ir = _make_ir()
-    cfg = _build_config_json(ir, "MyAlgorithm")
-    assert cfg["algorithm-type-name"] == "MyAlgorithm"
+    assert "parameters" in _build_config_json(ir, "TestAlgorithm")
 
 
-def test_build_config_json_location():
+def test_build_config_json_has_description():
     ir = _make_ir()
-    cfg = _build_config_json(ir, "TestAlgorithm")
-    assert cfg["algorithm-location"] == "main.py"
+    assert "description" in _build_config_json(ir, "TestAlgorithm")
 
 
 def test_build_config_json_description_contains_spec_name():
@@ -204,8 +209,124 @@ def test_build_config_json_is_json_serializable():
     assert isinstance(raw, str)
 
 
+def test_build_config_json_three_fields_only():
+    """Matches the lean create-project template — no extra keys."""
+    ir = _make_ir()
+    cfg = _build_config_json(ir, "TestAlgorithm")
+    assert set(cfg.keys()) == {"algorithm-language", "parameters", "description"}
+
+
+def test_build_config_json_no_algorithm_type_name():
+    """algorithm-type-name is set by lean CLI at runtime, not stored in project config."""
+    ir = _make_ir()
+    assert "algorithm-type-name" not in _build_config_json(ir, "TestAlgorithm")
+
+
+def test_build_config_json_no_algorithm_location():
+    """algorithm-location is set by lean CLI at runtime, not stored in project config."""
+    ir = _make_ir()
+    assert "algorithm-location" not in _build_config_json(ir, "TestAlgorithm")
+
+
 # ---------------------------------------------------------------------------
-# _build_lean_code — content checks
+# _build_lean_code — lifecycle method names (snake_case)
+# ---------------------------------------------------------------------------
+
+
+def test_build_lean_code_uses_initialize_snake_case():
+    ir = _make_ir()
+    assert "def initialize(self)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_uses_on_data_snake_case():
+    ir = _make_ir()
+    assert "def on_data(self" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_no_pascalcase_initialize():
+    ir = _make_ir()
+    assert "def Initialize(" not in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_no_pascalcase_ondata():
+    ir = _make_ir()
+    assert "def OnData(" not in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_uses_set_start_date():
+    ir = _make_ir(in_sample_start=date(2015, 1, 5))
+    assert "self.set_start_date(2015, 1, 5)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_uses_set_end_date():
+    ir = _make_ir(in_sample_end=date(2022, 12, 30))
+    assert "self.set_end_date(2022, 12, 30)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_uses_set_cash():
+    ir = _make_ir()
+    assert "self.set_cash(100000)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_uses_add_equity():
+    ir = _make_ir(symbols=["SPY"])
+    assert 'self.add_equity("SPY"' in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_add_equity_for_each_symbol():
+    ir = _make_ir(symbols=["SPY", "QQQ"])
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert 'self.add_equity("SPY"' in code
+    assert 'self.add_equity("QQQ"' in code
+
+
+def test_build_lean_code_uses_set_benchmark():
+    ir = _make_ir(benchmark="QQQ")
+    assert 'self.set_benchmark("QQQ")' in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_uses_set_holdings():
+    ir = _make_ir()
+    assert "self.set_holdings(" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_set_holdings_uses_max_position_pct():
+    ir = _make_ir(max_position_pct=0.5)
+    assert "self.set_holdings(symbol, 0.5)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_uses_liquidate():
+    ir = _make_ir()
+    assert "self.liquidate(symbol)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_uses_portfolio_lowercase():
+    ir = _make_ir()
+    assert "self.portfolio[symbol].Invested" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_no_uppercase_portfolio():
+    ir = _make_ir()
+    assert "self.Portfolio" not in _build_lean_code(ir, "TestAlgorithm")
+
+
+# ---------------------------------------------------------------------------
+# _build_lean_code — Resolution constants
+# ---------------------------------------------------------------------------
+
+
+def test_build_lean_code_uses_resolution_daily_uppercase():
+    ir = _make_ir(frequency="daily")
+    assert "Resolution.DAILY" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_build_lean_code_no_resolution_daily_mixed_case():
+    ir = _make_ir(frequency="daily")
+    assert "Resolution.Daily" not in _build_lean_code(ir, "TestAlgorithm")
+
+
+# ---------------------------------------------------------------------------
+# _build_lean_code — class and imports
 # ---------------------------------------------------------------------------
 
 
@@ -220,51 +341,7 @@ def test_build_lean_code_contains_algorithm_imports():
     assert "from AlgorithmImports import *" in _build_lean_code(ir, "TestAlgorithm")
 
 
-def test_build_lean_code_contains_initialize():
-    ir = _make_ir()
-    assert "def Initialize(self)" in _build_lean_code(ir, "TestAlgorithm")
-
-
-def test_build_lean_code_contains_on_data():
-    ir = _make_ir()
-    assert "def OnData(self" in _build_lean_code(ir, "TestAlgorithm")
-
-
-def test_build_lean_code_contains_set_start_date():
-    ir = _make_ir(in_sample_start=date(2015, 1, 5))
-    code = _build_lean_code(ir, "TestAlgorithm")
-    assert "self.SetStartDate(2015, 1, 5)" in code
-
-
-def test_build_lean_code_contains_set_end_date():
-    ir = _make_ir(in_sample_end=date(2022, 12, 30))
-    code = _build_lean_code(ir, "TestAlgorithm")
-    assert "self.SetEndDate(2022, 12, 30)" in code
-
-
-def test_build_lean_code_contains_set_cash():
-    ir = _make_ir()
-    assert "self.SetCash(100000)" in _build_lean_code(ir, "TestAlgorithm")
-
-
-def test_build_lean_code_contains_add_equity():
-    ir = _make_ir(symbols=["SPY"])
-    assert 'self.AddEquity("SPY"' in _build_lean_code(ir, "TestAlgorithm")
-
-
-def test_build_lean_code_add_equity_for_each_symbol():
-    ir = _make_ir(symbols=["SPY", "QQQ"])
-    code = _build_lean_code(ir, "TestAlgorithm")
-    assert 'self.AddEquity("SPY"' in code
-    assert 'self.AddEquity("QQQ"' in code
-
-
-def test_build_lean_code_contains_set_benchmark():
-    ir = _make_ir(benchmark="QQQ")
-    assert 'self.SetBenchmark("QQQ")' in _build_lean_code(ir, "TestAlgorithm")
-
-
-def test_build_lean_code_contains_sma_call():
+def test_build_lean_code_contains_sma_factory_uppercase():
     ir = _make_ir()
     assert "self.SMA(" in _build_lean_code(ir, "TestAlgorithm")
 
@@ -274,22 +351,6 @@ def test_build_lean_code_sma_indicator_names():
     code = _build_lean_code(ir, "TestAlgorithm")
     assert "self.sma_50" in code
     assert "self.sma_200" in code
-
-
-def test_build_lean_code_contains_set_holdings():
-    ir = _make_ir()
-    assert "self.SetHoldings(" in _build_lean_code(ir, "TestAlgorithm")
-
-
-def test_build_lean_code_set_holdings_uses_max_position_pct():
-    ir = _make_ir(max_position_pct=0.5)
-    code = _build_lean_code(ir, "TestAlgorithm")
-    assert "self.SetHoldings(symbol, 0.5)" in code
-
-
-def test_build_lean_code_contains_liquidate():
-    ir = _make_ir()
-    assert "self.Liquidate(symbol)" in _build_lean_code(ir, "TestAlgorithm")
 
 
 def test_build_lean_code_contains_is_ready():
@@ -302,9 +363,9 @@ def test_build_lean_code_contains_current_value():
     assert "Current.Value" in _build_lean_code(ir, "TestAlgorithm")
 
 
-def test_build_lean_code_contains_portfolio_invested():
-    ir = _make_ir()
-    assert "Portfolio[symbol].Invested" in _build_lean_code(ir, "TestAlgorithm")
+# ---------------------------------------------------------------------------
+# _build_lean_code — content correctness
+# ---------------------------------------------------------------------------
 
 
 def test_build_lean_code_entry_conditions_as_comments():
@@ -328,14 +389,13 @@ def test_build_lean_code_stop_loss_placeholder_when_set():
     assert "TODO" in code
 
 
-def test_build_lean_code_no_stop_loss_omitted():
+def test_build_lean_code_no_stop_loss_comment():
     ir = _make_ir(
         risk_management=RiskManagementIR(
             max_position_pct=1.0, stop_loss_pct=None, max_drawdown_cutoff=None
         )
     )
-    code = _build_lean_code(ir, "TestAlgorithm")
-    assert "No stop-loss defined" in code
+    assert "No stop-loss defined" in _build_lean_code(ir, "TestAlgorithm")
 
 
 def test_build_lean_code_spec_id_in_docstring():
@@ -345,20 +405,17 @@ def test_build_lean_code_spec_id_in_docstring():
 
 def test_build_lean_code_no_sma_signals_has_todo():
     ir = _make_ir(signals=[SignalIR("rsi_14", 14, "RSI")])
-    code = _build_lean_code(ir, "TestAlgorithm")
-    assert "TODO" in code
+    assert "TODO" in _build_lean_code(ir, "TestAlgorithm")
 
 
 def test_build_lean_code_one_sma_signal_has_stub():
     ir = _make_ir(signals=[SignalIR("sma_50", 50, "50-day SMA")])
-    code = _build_lean_code(ir, "TestAlgorithm")
-    assert "Only one SMA signal" in code
+    assert "Only one SMA signal" in _build_lean_code(ir, "TestAlgorithm")
 
 
 def test_build_lean_code_is_valid_python():
     ir = _make_ir()
-    code = _build_lean_code(ir, "TestAlgorithm")
-    ast.parse(code)  # must not raise
+    ast.parse(_build_lean_code(ir, "TestAlgorithm"))  # must not raise
 
 
 # ---------------------------------------------------------------------------
@@ -435,6 +492,12 @@ def test_generate_metadata_has_config_json():
     assert isinstance(gc.metadata["config_json"], dict)
 
 
+def test_generate_metadata_config_json_three_fields():
+    gc = LeanProjectGenerator().generate(_make_ir())
+    cfg = gc.metadata["config_json"]
+    assert set(cfg.keys()) == {"algorithm-language", "parameters", "description"}
+
+
 # ---------------------------------------------------------------------------
 # LeanProjectGenerator — generated code content
 # ---------------------------------------------------------------------------
@@ -447,7 +510,7 @@ def test_generated_code_contains_qcalgorithm():
 
 def test_generated_code_contains_add_equity():
     gc = LeanProjectGenerator().generate(_make_ir())
-    assert "AddEquity" in gc.code
+    assert "add_equity" in gc.code
 
 
 def test_generated_code_contains_sma():
@@ -457,7 +520,7 @@ def test_generated_code_contains_sma():
 
 def test_generated_code_contains_set_holdings():
     gc = LeanProjectGenerator().generate(_make_ir())
-    assert "SetHoldings" in gc.code
+    assert "set_holdings" in gc.code
 
 
 def test_generated_code_is_valid_python():
@@ -575,8 +638,7 @@ def test_write_main_py_contains_qcalgorithm(tmp_path):
     ir = _make_ir()
     gc = LeanProjectGenerator().generate(ir)
     project_dir = write_lean_project(ir, gc, tmp_path)
-    content = (project_dir / "main.py").read_text()
-    assert "QCAlgorithm" in content
+    assert "QCAlgorithm" in (project_dir / "main.py").read_text()
 
 
 def test_write_main_py_matches_generated_code(tmp_path):
@@ -594,12 +656,12 @@ def test_write_config_json_is_valid_json(tmp_path):
     assert isinstance(cfg, dict)
 
 
-def test_write_config_json_algorithm_type(tmp_path):
-    ir = _make_ir(spec_name="spy-test-v1")
+def test_write_config_json_three_fields_only(tmp_path):
+    ir = _make_ir()
     gc = LeanProjectGenerator().generate(ir)
     project_dir = write_lean_project(ir, gc, tmp_path)
     cfg = json.loads((project_dir / "config.json").read_text())
-    assert cfg["algorithm-type-name"] == "SpyTestV1Algorithm"
+    assert set(cfg.keys()) == {"algorithm-language", "parameters", "description"}
 
 
 def test_write_config_json_language(tmp_path):
@@ -670,13 +732,13 @@ def test_integration_from_example_spec(tmp_path):
 
     code = (project_dir / "main.py").read_text()
     assert "QCAlgorithm" in code
-    assert "AddEquity" in code
+    assert "add_equity" in code
     assert "SMA" in code
-    assert "SetHoldings" in code
+    assert "set_holdings" in code
     ast.parse(code)
 
 
-def test_integration_config_json_algorithm_name(tmp_path):
+def test_integration_config_json_three_fields(tmp_path):
     from src.compiler import StrategyCompiler
     from src.strategies import load_strategy_spec
 
@@ -686,7 +748,24 @@ def test_integration_config_json_algorithm_name(tmp_path):
     project_dir = write_lean_project(ir, gc, tmp_path)
 
     cfg = json.loads((project_dir / "config.json").read_text())
-    assert cfg["algorithm-type-name"] == "SpyMomentumDemoV1Algorithm"
+    assert set(cfg.keys()) == {"algorithm-language", "parameters", "description"}
+
+
+def test_integration_main_py_uses_snake_case_api(tmp_path):
+    from src.compiler import StrategyCompiler
+    from src.strategies import load_strategy_spec
+
+    spec = load_strategy_spec(EXAMPLE_SPEC_PATH)
+    ir = StrategyCompiler().compile(spec)
+    gc = LeanProjectGenerator().generate(ir)
+    project_dir = write_lean_project(ir, gc, tmp_path)
+
+    code = (project_dir / "main.py").read_text()
+    assert "def initialize(self)" in code
+    assert "def on_data(self" in code
+    assert "set_start_date" in code
+    assert "add_equity" in code
+    assert "Resolution.DAILY" in code
 
 
 # ---------------------------------------------------------------------------

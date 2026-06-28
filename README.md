@@ -97,12 +97,14 @@ BaseGenerator.generate(ir) → GeneratedCode
   ├── LeanProjectGenerator     → LEAN/QuantConnect Python  [implemented — Phase 3B.2]
   ├── BacktraderGenerator      → Backtrader strategy class [planned]
   └── VectorbtGenerator        → vectorbt signal arrays    [planned]
+  ├── BacktraderGenerator      → Backtrader strategy class [planned]
+  └── VectorbtGenerator        → vectorbt signal arrays    [planned]
       │
       │  Layer 3 — Execution Engine  (src/backtesting/)
       ▼
 BacktestEngine.prepare(ir, gc) → run() → collect_results()
   ├── PythonTemplateEngine   [non-executable stub — Phase 3A]
-  ├── LEANEngine             [planned — Phase 3B]
+  ├── LeanBacktestEngine     [implemented — Phase 3B.3]
   ├── BacktraderEngine       [planned]
   └── VectorbtEngine         [planned]
       │
@@ -144,11 +146,12 @@ List registered engines:
 
 ```bash
 python -m src.cli backtest-engines
-# Available backtest engines (1):
+# Available backtest engines (2):
 #
+#   lean                     [executable]
 #   python_template          [non-executable]
 #
-# Note: No engines are currently executable. LEAN integration is planned for Phase 3B.
+# To run a backtest: python -m src.cli run-backtest <spec.json>
 ```
 
 **Generate a strategy skeleton**
@@ -464,6 +467,63 @@ python -m src.cli generate-lean-project examples/specs/spy_momentum_demo.json \
 The command generates but does **not** execute the algorithm. Running `lean backtest` inside the project directory is the next step (Phase 3B — LEAN engine integration). The generated `main.py` can be opened, reviewed, and committed to version control before any backtest is run.
 
 Generation is deterministic: the same spec always produces the same `main.py` and `config.json`. Only the `generated_at` timestamp in `strategy_ir.json` changes between runs.
+
+**Run a LEAN backtest**
+
+```bash
+python -m src.cli run-backtest examples/specs/spy_momentum_demo.json
+# Preparing LEAN project for: spy-momentum-demo-v1
+# Workspace:       /path/to/foundry-script/lean-workspace
+# Project:         /path/to/foundry-script/lean-workspace/projects/spy-momentum-demo-v1
+# Output:          /path/to/foundry-script/lean-workspace/projects/.../backtests/2026-06-27_12-00-00
+#
+# Running backtest (this may take several minutes)...
+#
+# Backtest COMPLETED
+#
+# Statistics:
+#   Total Trades            12
+#   Net Profit              45.67%
+#   CAGR                    6.78%
+#   Sharpe Ratio            0.9200
+#   Max Drawdown            -18.00%
+#
+# Result file: .../backtests/2026-06-27_12-00-00/100000001.json
+
+# Custom workspace and no Docker pull:
+python -m src.cli run-backtest examples/specs/spy_momentum_demo.json \
+    --workspace-dir ~/lean-ws \
+    --no-pull \
+    --timeout 900
+```
+
+`run-backtest` runs the full pipeline end-to-end:
+
+```
+StrategySpec
+    ↓  compile
+StrategyIR
+    ↓  generate
+LEAN project (main.py + config.json)
+    ↓  lean backtest (Docker)
+BacktestExecutionResult (metrics, stdout, stderr, artifacts)
+```
+
+**Prerequisites for `run-backtest`**
+
+| Requirement | How to check | How to install |
+|---|---|---|
+| `lean` CLI | `lean --version` | `pip install lean` |
+| Docker Desktop | `docker info` | [docker.com](https://docker.com) |
+| LEAN Docker image | auto-pulled on first run (≈5 GB) | `lean backtest` pulls it |
+| Market data | in `<workspace>/data/` | `lean init` or manual download |
+
+Run `python -m src.cli env-check` to verify your environment before running backtests.
+
+The `run-backtest` command creates a `lean-workspace/` directory at the project root containing:
+- `lean.json` — minimal LEAN workspace config
+- `data/` — market data directory (populate for live backtests)
+- `projects/<spec-name>/` — generated LEAN project files
 
 **Available options**
 

@@ -224,3 +224,6 @@ data/processed/
 results/
 experiments/
 generated/
+
+# LEAN CLI workspace (local backtesting artefacts, not source-controlled)
+lean-workspace/

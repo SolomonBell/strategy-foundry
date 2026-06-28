@@ -1,9 +1,9 @@
 """LeanProjectGenerator — generates a LEAN/QuantConnect algorithm from a StrategyIR.
 
 The generator produces:
-  - main.py   A QCAlgorithm subclass with Initialize() and OnData() populated
+  - main.py   A QCAlgorithm subclass with initialize() and on_data() populated
                from the IR's signals, date ranges, symbols, and risk controls.
-  - config.json  LEAN project config file (algorithm class name + language).
+  - config.json  LEAN project config file (language + description only).
   - strategy_ir.json  Full IR snapshot for traceability.
 
 The generated algorithm is syntactically valid Python and contains real LEAN
@@ -11,12 +11,18 @@ API calls, but it will only execute inside LEAN's Docker environment (which
 provides AlgorithmImports).  Running main.py standalone will fail with
 ModuleNotFoundError — this is expected.
 
+API style: uses the modern snake_case Python API introduced in LEAN 2.0
+(e.g. initialize / on_data / set_start_date / set_holdings / liquidate).
+Indicator factories (self.SMA, self.EMA) and .NET object properties
+(indicator.IsReady, indicator.Current.Value, holding.Invested) remain
+PascalCase — they are .NET bindings, not LEAN Python aliases.
+
 SMA crossover logic is generated automatically when signal names match the
 pattern sma_<number> (e.g. sma_50, sma_200).  Two SMA signals produce a
 golden-cross/death-cross entry/exit.  Other signal types emit TODO stubs.
 
 Stop-loss is noted as a placeholder comment only — full risk management
-wiring is planned for Phase 3B LEANEngine integration.
+wiring is planned for the LEANEngine Phase 3B integration.
 """
 
 from __future__ import annotations
@@ -48,17 +54,17 @@ def _detect_sma_signals(signals: list[SignalIR]) -> list[SignalIR]:
 
 
 def _resolution_from_frequency(frequency: str) -> str:
-    """Map an IR frequency string to a LEAN Resolution constant."""
+    """Map an IR frequency string to a LEAN Resolution constant (uppercase style)."""
     table: dict[str, str] = {
-        "tick": "Resolution.Tick",
-        "minute": "Resolution.Minute",
-        "hourly": "Resolution.Hour",
-        "hour": "Resolution.Hour",
-        "daily": "Resolution.Daily",
-        "weekly": "Resolution.Daily",   # LEAN has no weekly; caller resamples
-        "monthly": "Resolution.Daily",  # same fallback
+        "tick": "Resolution.TICK",
+        "minute": "Resolution.MINUTE",
+        "hourly": "Resolution.HOUR",
+        "hour": "Resolution.HOUR",
+        "daily": "Resolution.DAILY",
+        "weekly": "Resolution.DAILY",   # LEAN has no weekly; caller resamples
+        "monthly": "Resolution.DAILY",  # same fallback
     }
-    return table.get(frequency.lower(), "Resolution.Daily")
+    return table.get(frequency.lower(), "Resolution.DAILY")
 
 
 def _stop_display(stop_pct: float | None) -> str:
@@ -76,6 +82,10 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
     This is a pure function: the same (ir, algorithm_name) pair always
     produces the same output string.  The generation timestamp lives only
     in GeneratedCode.generated_at, not in the code body.
+
+    Uses the modern LEAN snake_case Python API:
+      initialize / on_data / set_start_date / set_end_date / set_cash /
+      add_equity / set_benchmark / set_holdings / liquidate / self.portfolio
     """
     sma_sigs = _detect_sma_signals(ir.signals)
     other_sigs = [s for s in ir.signals if s not in sma_sigs]
@@ -107,7 +117,7 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
     ]
 
     # ------------------------------------------------------------------
-    # Class header
+    # Class header + docstring
     # ------------------------------------------------------------------
     L.append(f"class {algorithm_name}(QCAlgorithm):")
     L.append('    """')
@@ -133,30 +143,30 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
     L.append("")
 
     # ------------------------------------------------------------------
-    # Initialize()
+    # initialize()
     # ------------------------------------------------------------------
-    L.append("    def Initialize(self) -> None:")
+    L.append("    def initialize(self) -> None:")
     L.append("        # Date range (in-sample)")
     L.append(
-        f"        self.SetStartDate("
+        f"        self.set_start_date("
         f"{ir.in_sample_start.year}, "
         f"{ir.in_sample_start.month}, "
         f"{ir.in_sample_start.day})"
     )
     L.append(
-        f"        self.SetEndDate("
+        f"        self.set_end_date("
         f"{ir.in_sample_end.year}, "
         f"{ir.in_sample_end.month}, "
         f"{ir.in_sample_end.day})"
     )
-    L.append("        self.SetCash(100000)")
+    L.append("        self.set_cash(100000)")
     L.append("")
 
     # Universe
     L.append("        # Universe")
     for sym in ir.symbols:
-        L.append(f'        self.AddEquity("{sym}", {resolution})')
-    L.append(f'        self.SetBenchmark("{ir.benchmark}")')
+        L.append(f'        self.add_equity("{sym}", {resolution})')
+    L.append(f'        self.set_benchmark("{ir.benchmark}")')
     L.append("")
 
     # Indicators
@@ -193,9 +203,9 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
     L.append("")
 
     # ------------------------------------------------------------------
-    # OnData()
+    # on_data()
     # ------------------------------------------------------------------
-    L.append("    def OnData(self, data: Slice) -> None:")
+    L.append("    def on_data(self, data: Slice) -> None:")
 
     if len(sma_sigs) >= 2:
         sorted_sma = sorted(sma_sigs, key=lambda s: s.lookback)
@@ -203,9 +213,9 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
         slow = sorted_sma[-1]
 
         if single_sym:
-            _lean_ondata_single(L, fast, slow, ir, resolution)
+            _lean_ondata_single(L, fast, slow, ir)
         else:
-            _lean_ondata_multi(L, fast, slow, ir, resolution)
+            _lean_ondata_multi(L, fast, slow, ir)
     elif len(sma_sigs) == 1:
         sig = sma_sigs[0]
         attr = sig.name if single_sym else f"{sig.name}[symbol]"
@@ -220,7 +230,7 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
         )
     else:
         L.append("        # No SMA signals — cannot generate entry/exit logic")
-        L.append("        # TODO: Implement OnData logic for this strategy")
+        L.append("        # TODO: Implement on_data logic for this strategy")
         L.append("        pass")
 
     # Stop-loss placeholder
@@ -242,9 +252,8 @@ def _lean_ondata_single(
     fast: SignalIR,
     slow: SignalIR,
     ir: StrategyIR,
-    resolution: str,
 ) -> None:
-    """Append single-symbol SMA crossover OnData body to L (in-place)."""
+    """Append single-symbol SMA crossover on_data body to L (in-place)."""
     primary = ir.symbols[0]
     max_pct = ir.max_position_pct
 
@@ -257,17 +266,17 @@ def _lean_ondata_single(
     L.append("")
     L.append(f"        fast = self.{fast.name}.Current.Value")
     L.append(f"        slow = self.{slow.name}.Current.Value")
-    L.append("        is_invested = self.Portfolio[symbol].Invested")
+    L.append("        is_invested = self.portfolio[symbol].Invested")
     L.append("")
     L.append("        if not is_invested and fast > slow:")
     for cond in ir.entry_conditions:
         L.append(f"            # {cond}")
-    L.append(f"            self.SetHoldings(symbol, {max_pct})")
+    L.append(f"            self.set_holdings(symbol, {max_pct})")
     L.append("")
     L.append("        elif is_invested and fast < slow:")
     for cond in ir.exit_conditions:
         L.append(f"            # {cond}")
-    L.append("            self.Liquidate(symbol)")
+    L.append("            self.liquidate(symbol)")
 
 
 def _lean_ondata_multi(
@@ -275,9 +284,8 @@ def _lean_ondata_multi(
     fast: SignalIR,
     slow: SignalIR,
     ir: StrategyIR,
-    resolution: str,
 ) -> None:
-    """Append multi-symbol SMA crossover OnData body to L (in-place)."""
+    """Append multi-symbol SMA crossover on_data body to L (in-place)."""
     max_pct = ir.max_position_pct
 
     L.append(f"        symbols = {ir.symbols!r}")
@@ -292,17 +300,17 @@ def _lean_ondata_multi(
     L.append("")
     L.append(f"            fast = self.{fast.name}[symbol].Current.Value")
     L.append(f"            slow = self.{slow.name}[symbol].Current.Value")
-    L.append("            is_invested = self.Portfolio[symbol].Invested")
+    L.append("            is_invested = self.portfolio[symbol].Invested")
     L.append("")
     L.append("            if not is_invested and fast > slow:")
     for cond in ir.entry_conditions:
         L.append(f"                # {cond}")
-    L.append(f"                self.SetHoldings(symbol, {max_pct})")
+    L.append(f"                self.set_holdings(symbol, {max_pct})")
     L.append("")
     L.append("            elif is_invested and fast < slow:")
     for cond in ir.exit_conditions:
         L.append(f"                # {cond}")
-    L.append("                self.Liquidate(symbol)")
+    L.append("                self.liquidate(symbol)")
 
 
 # ---------------------------------------------------------------------------
@@ -311,16 +319,17 @@ def _lean_ondata_multi(
 
 
 def _build_config_json(ir: StrategyIR, algorithm_name: str) -> dict[str, Any]:
-    """Return a LEAN project config.json dict."""
+    """Return a LEAN project config.json dict.
+
+    Matches the three-field format produced by 'lean create-project':
+      algorithm-language, parameters, description.
+    The lean CLI sets algorithm-type-name and algorithm-location automatically
+    at runtime — they must NOT be stored in the project config.json.
+    """
     return {
         "algorithm-language": "Python",
         "parameters": {},
-        "description": (
-            f"Generated by Strategy Foundry from spec: {ir.spec_name}"
-        ),
-        "lean-engine-version": "latest",
-        "algorithm-type-name": algorithm_name,
-        "algorithm-location": "main.py",
+        "description": f"Generated by Strategy Foundry from spec: {ir.spec_name}",
     }
 
 
@@ -379,16 +388,16 @@ class LeanProjectGenerator(BaseGenerator):
         warns: list[str] = []
 
         if not ir.signals:
-            warns.append("No signals defined; OnData will contain only TODO stubs")
+            warns.append("No signals defined; on_data will contain only TODO stubs")
         elif not sma_sigs:
             warns.append(
                 "No sma_<n> signals found; crossover logic not generated — "
-                "implement OnData manually"
+                "implement on_data manually"
             )
         elif len(sma_sigs) == 1:
             warns.append(
                 f"Only one SMA signal ({sma_sigs[0].name}); "
-                "crossover requires two — implement OnData manually"
+                "crossover requires two — implement on_data manually"
             )
 
         if ir.risk_management.stop_loss_pct is None:
@@ -397,7 +406,7 @@ class LeanProjectGenerator(BaseGenerator):
         if len(ir.symbols) > 1:
             warns.append(
                 f"Multi-symbol strategy ({len(ir.symbols)} symbols); "
-                "per-symbol indicator dicts generated — review OnData logic"
+                "per-symbol indicator dicts generated — review on_data logic"
             )
 
         return warns
@@ -416,8 +425,8 @@ def write_lean_project(
     """Write a complete LEAN project folder under base_dir/<spec_name>/.
 
     Creates:
-      <base_dir>/<spec_name>/main.py         — QCAlgorithm source
-      <base_dir>/<spec_name>/config.json     — LEAN project config
+      <base_dir>/<spec_name>/main.py          — QCAlgorithm source
+      <base_dir>/<spec_name>/config.json      — LEAN project config
       <base_dir>/<spec_name>/strategy_ir.json — IR snapshot
 
     Args:

@@ -4,9 +4,9 @@ The registry maps engine names to concrete BacktestEngine classes.  It is
 the single place where new backends are registered.  Currently registered:
 
     python_template  — non-executable skeleton; connect to a real engine to run
+    lean             — LEAN / QuantConnect engine (executable via Docker)
 
-Planned (Phase 3B+):
-    lean             — LEAN / QuantConnect engine
+Planned:
     backtrader       — Backtrader engine
     vectorbt         — vectorbt signal-array engine
 """
@@ -14,6 +14,7 @@ Planned (Phase 3B+):
 from __future__ import annotations
 
 from src.backtesting.base import BacktestEngine
+from src.backtesting.lean_engine import LeanBacktestEngine
 from src.backtesting.results import BacktestExecutionResult
 from src.compiler.ir import StrategyIR
 from src.generators.base import GeneratedCode
@@ -73,6 +74,7 @@ class PythonTemplateEngine(BacktestEngine):
 
 _BUILTIN_ENGINES: dict[str, type[BacktestEngine]] = {
     "python_template": PythonTemplateEngine,
+    "lean": LeanBacktestEngine,
 }
 
 

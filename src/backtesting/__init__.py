@@ -1,6 +1,12 @@
 """Backtesting engine abstraction layer for Strategy Foundry."""
 
 from .base import BacktestEngine
+from .lean_engine import (
+    LeanBacktestEngine,
+    ensure_lean_workspace,
+    is_lean_workspace_initialized,
+    lean_cli_available,
+)
 from .registry import (
     BacktestRegistry,
     PythonTemplateEngine,
@@ -15,8 +21,12 @@ __all__ = [
     "BacktestExecutionResult",
     "BacktestRegistry",
     "BacktestStatus",
+    "LeanBacktestEngine",
     "PythonTemplateEngine",
     "available_engines",
+    "ensure_lean_workspace",
     "get_engine",
+    "is_lean_workspace_initialized",
+    "lean_cli_available",
     "register_engine",
 ]
