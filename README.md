@@ -76,37 +76,94 @@ store.experiment_exists(experiment_id)     # -> bool
 
 ---
 
-## Compiler Architecture
+## Pipeline Architecture
 
-Strategy Foundry uses a compiler-style pipeline instead of generating Python code directly from strategy descriptions. This separation is deliberate.
+Strategy Foundry uses a three-layer pipeline that keeps research artifacts, code artifacts, and execution results cleanly separated.
 
 ```
 StrategySpec  (human-authored, prose rules)
-      |
+      │
+      │  Layer 1 — Compiler  (src/compiler/)
+      ▼
 StrategyCompiler.compile()
-      |
+      │
+      ▼
 StrategyIR  (machine-readable, structured fields)
-      |
-[future code generators]
-  ├── LEANGenerator       → LEAN/QuantConnect Python
-  ├── BacktraderGenerator → Backtrader strategy class
-  └── VectorbtGenerator   → vectorbt signal arrays
+      │
+      │  Layer 2 — Generator  (src/generators/)
+      ▼
+BaseGenerator.generate(ir) → GeneratedCode
+  ├── PythonTemplateGenerator  → Python strategy skeleton  [implemented]
+  ├── LEANGenerator            → LEAN/QuantConnect Python  [planned]
+  ├── BacktraderGenerator      → Backtrader strategy class [planned]
+  └── VectorbtGenerator        → vectorbt signal arrays    [planned]
+      │
+      │  Layer 3 — Execution Engine  (src/backtesting/)
+      ▼
+BacktestEngine.prepare(ir, gc) → run() → collect_results()
+  ├── PythonTemplateEngine   [non-executable stub — Phase 3A]
+  ├── LEANEngine             [planned — Phase 3B]
+  ├── BacktraderEngine       [planned]
+  └── VectorbtEngine         [planned]
+      │
+      ▼
+BacktestExecutionResult  (status, metrics, artifacts, stdout/stderr)
 ```
 
-**Why compile through an IR?**
+**Why three separate layers?**
 
-- **Target independence.** The same `StrategyIR` can be lowered to LEAN, Backtrader, or vectorbt without re-parsing the original spec. Changing execution engines requires only a new backend — the spec and IR stay the same.
-- **Verifiability.** The IR is a typed, JSON-serializable snapshot of what a strategy *means* before any code runs. It can be diffed, versioned, and reviewed independently.
-- **Determinism.** `StrategyCompiler.compile(spec)` is a pure function: same spec → same IR fields (modulo `compiled_at`). No randomness, no AI, no external calls.
-- **Separation of concerns.** `StrategySpec` is a research artifact. `StrategyIR` is a compiler artifact. Mixing the two would make both harder to reason about.
+| Layer | Inputs | Output | Responsibility |
+|---|---|---|---|
+| **Compiler** | `StrategySpec` | `StrategyIR` | Validate and normalize the spec into a typed, structured form |
+| **Generator** | `StrategyIR` | `GeneratedCode` | Emit target-specific code without running it |
+| **Engine** | `StrategyIR` + `GeneratedCode` | `BacktestExecutionResult` | Run the code against historical data and collect results |
 
-**What the compiler does (deterministically)**
+Keeping these layers separate means:
+- The same IR can generate code for multiple targets without re-parsing the spec.
+- The same generated code can be fed to different engine implementations.
+- Generated code can be inspected, version-controlled, and reviewed before any execution happens.
+- Execution results are structured data, not raw log files.
+
+**Compiler** (`src/compiler/`)
 
 1. Validates the spec has all fields required for compilation.
 2. Copies typed fields (symbols, dates, signals, risk controls) directly.
 3. Splits prose rules (`entry_rules`, `exit_rules`) into discrete condition sentences.
 4. Classifies position sizing type from numeric fields (`full_position`, `equal_weight`, `fractional`).
 5. Emits a `StrategyIR`.
+
+**Generator** (`src/generators/`)
+
+Turns a `StrategyIR` into a target-specific `GeneratedCode` artifact. The output is a deterministic, syntactically valid file — not an executable until attached to a backtesting engine.
+
+**Execution Engine** (`src/backtesting/`)
+
+Takes a `StrategyIR` and `GeneratedCode` and runs them through a backtesting framework. Each engine follows a four-step lifecycle: `prepare()` → `run()` → `collect_results()` → `cleanup()`. The result is a `BacktestExecutionResult` containing status, metrics, captured output, and any generated artifacts.
+
+List registered engines:
+
+```bash
+python -m src.cli backtest-engines
+# Available backtest engines (1):
+#
+#   python_template          [non-executable]
+#
+# Note: No engines are currently executable. LEAN integration is planned for Phase 3B.
+```
+
+**Generate a strategy skeleton**
+
+```bash
+python -m src.cli generate-code examples/specs/spy_momentum_demo.json
+# (prints generated Python class to stdout)
+
+python -m src.cli generate-code examples/specs/spy_momentum_demo.json --output generated/spy_momentum.py
+# Generated: generated/spy_momentum.py  (5124 chars, target=python_template)
+```
+
+The generated file is a syntactically valid Python class with five placeholder methods (`initialize`, `should_enter`, `should_exit`, `size_position`, `apply_risk_management`). Every method raises `NotImplementedError` — the skeleton documents signals, conditions, and risk controls but contains no trading logic. Attach it to a backtesting engine to make it executable.
+
+The `generated/` directory is listed in `.gitignore`. Generated skeletons are build artifacts, not source files.
 
 **Compile a spec**
 

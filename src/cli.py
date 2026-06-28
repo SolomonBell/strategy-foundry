@@ -35,8 +35,11 @@ from src.core.models import (
     SignalDefinition,
     StrategySpec,
 )
+from src.backtesting import available_engines as available_backtest_engines
+from src.backtesting import get_engine as get_backtest_engine
 from src.compiler import CompilationError, StrategyCompiler
 from src.database import ExperimentStore
+from src.generators import available_targets, get_generator
 from src.strategies import StrategySpecValidator, load_strategy_spec
 
 
@@ -121,6 +124,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Compile a StrategySpec to a StrategyIR and print the result",
     )
     compile_p.add_argument("spec_path", metavar="PATH", help="Path to the spec JSON file")
+
+    # generate-code
+    gen_p = subparsers.add_parser(
+        "generate-code",
+        help="Generate a strategy skeleton from a StrategySpec JSON file",
+    )
+    gen_p.add_argument("spec_path", metavar="PATH", help="Path to the spec JSON file")
+    gen_p.add_argument(
+        "--target",
+        default="python_template",
+        metavar="TARGET",
+        help=f"Generator target (default: python_template). Available: {', '.join(available_targets())}",
+    )
+    gen_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="Write generated code to FILE instead of stdout",
+    )
+
+    # backtest-engines
+    subparsers.add_parser(
+        "backtest-engines",
+        help="List available backtesting engines and their executable status",
+    )
 
     # help (explicit subcommand — same as --help but friendlier)
     subparsers.add_parser("help", help="Show this help message and exit")
@@ -442,6 +470,48 @@ def cmd_show_spec(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_generate_code(args: argparse.Namespace) -> int:
+    path = Path(args.spec_path)
+    try:
+        spec = load_strategy_spec(path)
+    except FileNotFoundError:
+        print(f"Error: File not found — {path}", file=sys.stderr)
+        return 1
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        ir = StrategyCompiler().compile(spec)
+    except CompilationError as exc:
+        print("Compilation failed\n", file=sys.stderr)
+        for err in exc.errors:
+            print(f"  • {err}", file=sys.stderr)
+        return 1
+
+    try:
+        generator = get_generator(args.target)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    gc = generator.generate(ir)
+
+    if gc.warnings:
+        for warn in gc.warnings:
+            print(f"Warning: {warn}", file=sys.stderr)
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(gc.code)
+        print(f"Generated: {out_path}  ({len(gc.code)} chars, target={gc.target})")
+    else:
+        print(gc.code)
+
+    return 0
+
+
 def cmd_compile_spec(args: argparse.Namespace) -> int:
     path = Path(args.spec_path)
     try:
@@ -494,6 +564,28 @@ def cmd_compile_spec(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# backtest-engines
+# ---------------------------------------------------------------------------
+
+
+def cmd_backtest_engines() -> int:
+    engines = available_backtest_engines()
+    print(f"Available backtest engines ({len(engines)}):\n")
+    for name in engines:
+        engine = get_backtest_engine(name)
+        label = "executable" if engine.is_executable else "non-executable"
+        print(f"  {name:<24} [{label}]")
+    print()
+    print(
+        "To integrate an execution engine, see docs/roadmap.md (Phase 3B and beyond)."
+    )
+    print(
+        "Note: No engines are currently executable. LEAN integration is planned for Phase 3B."
+    )
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -513,6 +605,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_show_spec(args)
     if args.command == "compile-spec":
         return cmd_compile_spec(args)
+    if args.command == "generate-code":
+        return cmd_generate_code(args)
+    if args.command == "backtest-engines":
+        return cmd_backtest_engines()
 
     # All other commands require the experiment store
     store = ExperimentStore(base_dir=args.experiments_dir)
