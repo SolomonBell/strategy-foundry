@@ -440,3 +440,108 @@ def test_demo_show_returns_completed_experiment(tmp_path):
     data = json.loads(show_result.stdout)
     assert data["status"] == "completed"
     assert data["passed"] is True
+
+
+# ---------------------------------------------------------------------------
+# validate-spec
+# ---------------------------------------------------------------------------
+
+EXAMPLE_SPEC = str(PROJECT_ROOT / "examples" / "specs" / "spy_momentum_demo.json")
+
+
+def test_validate_spec_exits_zero_for_valid_file():
+    result = cli("validate-spec", EXAMPLE_SPEC)
+    assert result.returncode == 0
+
+
+def test_validate_spec_prints_valid_result():
+    result = cli("validate-spec", EXAMPLE_SPEC)
+    assert "VALID" in result.stdout
+
+
+def test_validate_spec_shows_spec_name():
+    result = cli("validate-spec", EXAMPLE_SPEC)
+    assert "spy-momentum-demo-v1" in result.stdout
+
+
+def test_validate_spec_shows_universe():
+    result = cli("validate-spec", EXAMPLE_SPEC)
+    assert "SPY" in result.stdout
+
+
+def test_validate_spec_shows_signal_count():
+    result = cli("validate-spec", EXAMPLE_SPEC)
+    assert "2" in result.stdout  # 2 signals
+
+
+def test_validate_spec_shows_period_info():
+    result = cli("validate-spec", EXAMPLE_SPEC)
+    assert "2015" in result.stdout
+    assert "2022" in result.stdout
+
+
+def test_validate_spec_missing_file_exits_nonzero():
+    result = cli("validate-spec", "nonexistent/path/spec.json")
+    assert result.returncode != 0
+
+
+def test_validate_spec_missing_file_writes_stderr():
+    result = cli("validate-spec", "nonexistent/path/spec.json")
+    assert "Error" in result.stderr
+
+
+def test_validate_spec_invalid_spec_exits_nonzero(tmp_path):
+    # Write a JSON file missing required fields
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"name": "incomplete", "universe": []}')
+    result = cli("validate-spec", str(bad))
+    assert result.returncode != 0
+
+
+def test_validate_spec_does_not_need_experiments_dir():
+    # validate-spec should work without --experiments-dir
+    result = subprocess.run(
+        [PYTHON, "-m", "src.cli", "validate-spec", EXAMPLE_SPEC],
+        capture_output=True,
+        text=True,
+        cwd=PROJECT_ROOT,
+    )
+    assert result.returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# show-spec
+# ---------------------------------------------------------------------------
+
+
+def test_show_spec_exits_zero():
+    result = cli("show-spec", EXAMPLE_SPEC)
+    assert result.returncode == 0
+
+
+def test_show_spec_stdout_is_valid_json():
+    result = cli("show-spec", EXAMPLE_SPEC)
+    data = json.loads(result.stdout)
+    assert isinstance(data, dict)
+
+
+def test_show_spec_json_contains_name():
+    result = cli("show-spec", EXAMPLE_SPEC)
+    data = json.loads(result.stdout)
+    assert data["name"] == "spy-momentum-demo-v1"
+
+
+def test_show_spec_json_contains_signals():
+    result = cli("show-spec", EXAMPLE_SPEC)
+    data = json.loads(result.stdout)
+    assert len(data["signals"]) == 2
+
+
+def test_show_spec_missing_file_exits_nonzero():
+    result = cli("show-spec", "nonexistent/path/spec.json")
+    assert result.returncode != 0
+
+
+def test_show_spec_missing_file_writes_stderr():
+    result = cli("show-spec", "nonexistent/path/spec.json")
+    assert "Error" in result.stderr

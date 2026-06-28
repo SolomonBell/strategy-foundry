@@ -76,6 +76,31 @@ store.experiment_exists(experiment_id)     # -> bool
 
 ---
 
+## StrategySpec: The Contract Before Code
+
+A `StrategySpec` is a complete, machine-readable description of a strategy — the formal contract that must exist *before* any code is generated or any backtest is run. It encodes the hypothesis being tested, the trading universe, in-sample/out-of-sample date splits, entry and exit rules, position sizing, and signal definitions.
+
+**Why specs come before code**
+
+Defining the strategy completely before generating code prevents post-hoc parameter fitting and makes the research pipeline auditable. The in-sample/out-of-sample split is set in the spec — the backtesting engine cannot adjust it.
+
+**Validation**
+
+`StrategySpecValidator` checks for:
+- Required fields: `entry_rules`, `exit_rules`, `position_sizing`, `benchmark`, `description`
+- Non-empty `universe`
+- Warnings (non-blocking): missing signals, missing stop-loss, short training/validation periods
+
+**Export/import**
+
+`save_strategy_spec` and `load_strategy_spec` in `src/strategies/spec_io.py` provide a stable round-trip JSON format. A round-trip through `to_dict()` and `_dict_to_strategy_spec()` is guaranteed to produce an equal object.
+
+**Sample spec**
+
+See [examples/specs/spy_momentum_demo.json](examples/specs/spy_momentum_demo.json) for a fully authored example.
+
+---
+
 ## Planned Modules
 
 | Module | Purpose |
@@ -242,6 +267,30 @@ bash scripts/demo.sh
 ```
 
 The script runs `create`, `demo-experiment`, `list`, and `show` in sequence.
+
+**Validate a StrategySpec**
+
+```bash
+python -m src.cli validate-spec examples/specs/spy_momentum_demo.json
+# Validating: examples/specs/spy_momentum_demo.json
+#
+# Result:    VALID
+#
+#   Name:          spy-momentum-demo-v1
+#   Hypothesis ID: d4e5f6a7-...
+#   Universe:      SPY
+#   Signals:       2
+#   In-sample:     2015-01-05 → 2022-12-30 (2916 days)
+#   Out-of-sample: 2023-01-03 → 2024-12-31 (728 days)
+#
+# No warnings.
+```
+
+**Inspect a StrategySpec as JSON**
+
+```bash
+python -m src.cli show-spec examples/specs/spy_momentum_demo.json
+```
 
 **Available options**
 

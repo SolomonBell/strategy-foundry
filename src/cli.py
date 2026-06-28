@@ -36,6 +36,7 @@ from src.core.models import (
     StrategySpec,
 )
 from src.database import ExperimentStore
+from src.strategies import StrategySpecValidator, load_strategy_spec
 
 
 # ---------------------------------------------------------------------------
@@ -98,6 +99,20 @@ def build_parser() -> argparse.ArgumentParser:
         "demo-experiment",
         help="Run a full-lifecycle demo experiment (offline, deterministic)",
     )
+
+    # validate-spec
+    validate_p = subparsers.add_parser(
+        "validate-spec",
+        help="Validate a StrategySpec JSON file and report errors/warnings",
+    )
+    validate_p.add_argument("spec_path", metavar="PATH", help="Path to the spec JSON file")
+
+    # show-spec
+    show_spec_p = subparsers.add_parser(
+        "show-spec",
+        help="Pretty-print a StrategySpec JSON file",
+    )
+    show_spec_p.add_argument("spec_path", metavar="PATH", help="Path to the spec JSON file")
 
     # help (explicit subcommand — same as --help but friendlier)
     subparsers.add_parser("help", help="Show this help message and exit")
@@ -351,6 +366,75 @@ def cmd_demo_experiment(args: argparse.Namespace, manager: ExperimentManager) ->
 
 
 # ---------------------------------------------------------------------------
+# validate-spec / show-spec — operate on files, no experiment store needed
+# ---------------------------------------------------------------------------
+
+
+def cmd_validate_spec(args: argparse.Namespace) -> int:
+    path = Path(args.spec_path)
+    print(f"Validating: {path}")
+    print()
+
+    try:
+        spec = load_strategy_spec(path)
+    except FileNotFoundError:
+        print(f"Error: File not found — {path}", file=sys.stderr)
+        return 1
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+        return 1
+
+    validator = StrategySpecValidator()
+    result = validator.validate(spec)
+
+    status = "VALID" if result.is_valid else "INVALID"
+    print(f"Result:    {status}")
+    print()
+
+    if result.is_valid:
+        is_days = (spec.in_sample_end - spec.in_sample_start).days
+        oos_days = (spec.out_of_sample_end - spec.out_of_sample_start).days
+        print(f"  Name:          {spec.name}")
+        print(f"  Hypothesis ID: {spec.hypothesis_id}")
+        print(f"  Universe:      {', '.join(spec.universe)}")
+        print(f"  Signals:       {len(spec.signals)}")
+        print(f"  In-sample:     {spec.in_sample_start} → {spec.in_sample_end} ({is_days} days)")
+        print(f"  Out-of-sample: {spec.out_of_sample_start} → {spec.out_of_sample_end} ({oos_days} days)")
+        print()
+
+    if result.errors:
+        print(f"Errors ({len(result.errors)}):")
+        for err in result.errors:
+            print(f"  • {err}")
+        print()
+
+    if result.warnings:
+        print(f"Warnings ({len(result.warnings)}):")
+        for warn in result.warnings:
+            print(f"  • {warn}")
+        print()
+    elif result.is_valid:
+        print("No warnings.")
+
+    return 0 if result.is_valid else 1
+
+
+def cmd_show_spec(args: argparse.Namespace) -> int:
+    path = Path(args.spec_path)
+    try:
+        spec = load_strategy_spec(path)
+    except FileNotFoundError:
+        print(f"Error: File not found — {path}", file=sys.stderr)
+        return 1
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+        return 1
+
+    print(json.dumps(spec.to_dict(), indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -363,6 +447,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
 
+    # Spec commands operate on files — no experiment store needed
+    if args.command == "validate-spec":
+        return cmd_validate_spec(args)
+    if args.command == "show-spec":
+        return cmd_show_spec(args)
+
+    # All other commands require the experiment store
     store = ExperimentStore(base_dir=args.experiments_dir)
     manager = ExperimentManager(store=store)
 
