@@ -499,6 +499,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write the mutated StrategySpec JSON to FILE",
     )
 
+    # history-summary
+    summary_p = subparsers.add_parser(
+        "history-summary",
+        help="Print a summary of a saved ExperimentHistory JSON file",
+    )
+    summary_p.add_argument(
+        "--history-path",
+        required=True,
+        metavar="PATH",
+        help="Path to the experiment history JSON file",
+    )
+
+    # history-lineage
+    lineage_p = subparsers.add_parser(
+        "history-lineage",
+        help="Print the ancestor chain for a strategy in a saved ExperimentHistory",
+    )
+    lineage_p.add_argument(
+        "strategy_id",
+        metavar="STRATEGY_ID",
+        help="UUID of the strategy whose lineage to display",
+    )
+    lineage_p.add_argument(
+        "--history-path",
+        required=True,
+        metavar="PATH",
+        help="Path to the experiment history JSON file",
+    )
+
     # env-check
     subparsers.add_parser(
         "env-check",
@@ -1899,6 +1928,95 @@ def cmd_run_improvement_cycle(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# history-summary / history-lineage
+# ---------------------------------------------------------------------------
+
+
+def cmd_history_summary(args: argparse.Namespace) -> int:
+    """Print aggregate statistics from a saved ExperimentHistory JSON file."""
+    from src.experiments import ExperimentHistoryStore
+
+    history_path = Path(args.history_path)
+    store = ExperimentHistoryStore(history_path)
+
+    try:
+        history = store.load()
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    nodes = history.nodes()
+    edges = history.edges()
+
+    print(f"History Summary — {history_path}")
+    print()
+
+    if not nodes:
+        print("No strategies recorded.")
+        return 0
+
+    root_count = sum(1 for n in nodes if history.is_root(n.strategy_id))
+    print(f"Total strategies:  {len(nodes)}")
+    print(f"Total edges:       {len(edges)}")
+    print(f"Root strategies:   {root_count}")
+    print()
+
+    latest = history.latest_strategy()
+    if latest is not None:
+        score_str = f"{latest.score:.1f} / 100" if latest.score is not None else "N/A"
+        status_str = "PASS" if latest.passed else "FAIL"
+        print(f"Latest strategy:  {latest.strategy_name}  (v{latest.strategy_version})")
+        print(f"Latest score:     {score_str}  ({status_str})")
+
+    scored_nodes = [n for n in nodes if n.score is not None]
+    if scored_nodes:
+        best = max(scored_nodes, key=lambda n: n.score)
+        best_status = "PASS" if best.passed else "FAIL"
+        print(f"Best score:       {best.score:.1f} / 100  ({best.strategy_name}, {best_status})")
+
+    return 0
+
+
+def cmd_history_lineage(args: argparse.Namespace) -> int:
+    """Print the ancestor chain for a strategy in a saved ExperimentHistory."""
+    from src.experiments import ExperimentHistoryStore
+
+    history_path = Path(args.history_path)
+    store = ExperimentHistoryStore(history_path)
+
+    try:
+        history = store.load()
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        chain = history.lineage(args.strategy_id)
+    except KeyError:
+        print(
+            f"Error: Strategy '{args.strategy_id}' not found in history.",
+            file=sys.stderr,
+        )
+        return 1
+
+    target = chain[-1]
+    print(f"Lineage — {target.strategy_name}  (v{target.strategy_version})")
+    print()
+
+    for i, node in enumerate(chain):
+        prefix = "[root]" if i == 0 else "    → "
+        score_str = f"{node.score:.1f}" if node.score is not None else "N/A"
+        status_str = "PASS" if node.passed else "FAIL"
+        print(
+            f"  {prefix}  {node.strategy_name:<30}  v{node.strategy_version:<3}  "
+            f"score={score_str:<7}  {status_str}  "
+            f"{node.applied_changes_count} applied  {node.skipped_changes_count} skipped"
+        )
+
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # env-check
 # ---------------------------------------------------------------------------
 
@@ -1996,6 +2114,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_mutate_strategy(args)
     if args.command == "run-improvement-cycle":
         return cmd_run_improvement_cycle(args)
+    if args.command == "history-summary":
+        return cmd_history_summary(args)
+    if args.command == "history-lineage":
+        return cmd_history_lineage(args)
     if args.command == "env-check":
         return cmd_env_check()
 
