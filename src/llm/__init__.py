@@ -1,5 +1,6 @@
-"""LLM provider interface, contracts, builders, mock provider, task service, and candidate validator."""
+"""LLM provider interface, contracts, builders, providers, task service, and candidate validator."""
 
+from .claude_provider import ClaudeProvider
 from .contracts import (
     HypothesisPromptInput,
     HypothesisPromptOutput,
@@ -18,6 +19,7 @@ from .strategy_candidate_validator import (
 from .task_service import LLMTaskService
 
 __all__ = [
+    "ClaudeProvider",
     "HypothesisPromptInput",
     "HypothesisPromptOutput",
     "LLMMessage",
