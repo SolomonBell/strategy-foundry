@@ -452,6 +452,53 @@ def build_parser() -> argparse.ArgumentParser:
         help="Destination path for the mutated StrategySpec JSON",
     )
 
+    # run-improvement-cycle
+    cycle_p = subparsers.add_parser(
+        "run-improvement-cycle",
+        help=(
+            "Run a full one-cycle improvement pipeline: score → analyze → plan → mutate. "
+            "Requires an existing BacktestExecutionResult JSON. Does not execute backtests."
+        ),
+    )
+    cycle_p.add_argument(
+        "spec_path",
+        metavar="SPEC_PATH",
+        help="Path to the source StrategySpec JSON file",
+    )
+    cycle_p.add_argument(
+        "result_json_path",
+        metavar="RESULT_JSON",
+        help="Path to execution_result.json produced by run-backtest",
+    )
+    cycle_p.add_argument(
+        "--benchmark-symbol",
+        default=None,
+        metavar="SYMBOL",
+        help="Benchmark ticker for comparison (default: from spec.benchmark, or SPY)",
+    )
+    cycle_p.add_argument(
+        "--benchmark-return",
+        type=float,
+        default=None,
+        metavar="PCT",
+        help=(
+            "Benchmark total return %% over the backtest period (e.g. 46.0 for +46%%). "
+            "If omitted, benchmark comparison is skipped."
+        ),
+    )
+    cycle_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="Write the full ImprovementCycleResult JSON to FILE",
+    )
+    cycle_p.add_argument(
+        "--output-spec",
+        default=None,
+        metavar="FILE",
+        help="Write the mutated StrategySpec JSON to FILE",
+    )
+
     # env-check
     subparsers.add_parser(
         "env-check",
@@ -1744,6 +1791,114 @@ def cmd_mutate_strategy(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# run-improvement-cycle
+# ---------------------------------------------------------------------------
+
+
+def cmd_run_improvement_cycle(args: argparse.Namespace) -> int:
+    """Score → analyze → plan → mutate in one pass, starting from an existing backtest."""
+    from src.backtesting.results import BacktestExecutionResult
+    from src.orchestration import ImprovementCycleOrchestrator
+    from src.strategies import save_strategy_spec
+
+    # --- Load spec ---
+    spec_file = Path(args.spec_path)
+    if not spec_file.exists():
+        print(f"Error: Spec file not found — {spec_file}", file=sys.stderr)
+        return 1
+    try:
+        spec = load_strategy_spec(spec_file)
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+        return 1
+
+    # --- Load execution result ---
+    result_path = Path(args.result_json_path)
+    if not result_path.exists():
+        print(f"Error: File not found — {result_path}", file=sys.stderr)
+        return 1
+    try:
+        execution_result = BacktestExecutionResult.from_dict(
+            json.loads(result_path.read_text())
+        )
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to parse result JSON — {exc}", file=sys.stderr)
+        return 1
+
+    # --- Resolve benchmark ---
+    benchmark_symbol = (
+        args.benchmark_symbol
+        or (spec.benchmark if spec.benchmark else None)
+        or "SPY"
+    )
+    benchmark_return_pct = args.benchmark_return
+
+    # --- Run cycle ---
+    cycle = ImprovementCycleOrchestrator().run_cycle(
+        spec=spec,
+        backtest_result=execution_result,
+        benchmark_symbol=benchmark_symbol,
+        benchmark_return_pct=benchmark_return_pct,
+    )
+
+    # --- Print summary ---
+    sr = cycle.scoring_result
+    plan = cycle.improvement_plan
+    mut = cycle.mutation_result
+
+    print(f"Improvement Cycle — {spec.name}")
+    print()
+
+    status_label = "PASS" if sr.passed else "FAIL"
+    print(f"Score:            {sr.score:.1f} / 100  ({status_label})")
+    print(f"Assessment:       {cycle.analysis_report.overall_assessment.upper()}")
+    print(f"Expected Impact:  {plan.expected_overall_impact.upper()}")
+    print(f"Confidence:       {plan.confidence_score:.2f}")
+    print()
+
+    print(f"Changes planned:  {len(plan.changes)}")
+    print(f"Changes applied:  {len(mut.applied_changes)}")
+    print(f"Changes skipped:  {len(mut.skipped_changes)}")
+    print()
+
+    print(f"Mutated spec ID:  {cycle.mutated_spec.id}")
+    print(f"Mutated version:  {cycle.mutated_spec.version}")
+    print()
+
+    if mut.applied_changes:
+        print("Applied changes:")
+        for i, change in enumerate(mut.applied_changes, 1):
+            old_repr = repr(change.old_value) if change.old_value is not None else "none"
+            new_repr = repr(change.proposed_value)
+            print(f"  {i}. {change.field_path}: {old_repr} → {new_repr}")
+        print()
+
+    if cycle.warnings:
+        print(f"Warnings ({len(cycle.warnings)}):")
+        for w in cycle.warnings:
+            print(f"  • {w}")
+        print()
+
+    # --- Save outputs ---
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(cycle.to_dict(), indent=2))
+        print(f"Cycle result saved: {out_path}")
+
+    if args.output_spec:
+        spec_out = Path(args.output_spec)
+        try:
+            save_strategy_spec(cycle.mutated_spec, spec_out)
+        except OSError as exc:
+            print(f"Error: Failed to write mutated spec — {exc}", file=sys.stderr)
+            return 1
+        print(f"Mutated spec saved: {spec_out}")
+
+    return 0 if sr.passed else 1
+
+
+# ---------------------------------------------------------------------------
 # env-check
 # ---------------------------------------------------------------------------
 
@@ -1839,6 +1994,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_plan_improvements(args)
     if args.command == "mutate-strategy":
         return cmd_mutate_strategy(args)
+    if args.command == "run-improvement-cycle":
+        return cmd_run_improvement_cycle(args)
     if args.command == "env-check":
         return cmd_env_check()
 
