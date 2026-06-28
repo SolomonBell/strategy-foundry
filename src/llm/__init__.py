@@ -1,4 +1,4 @@
-"""LLM provider interface, prompt contracts, prompt builders, and mock provider."""
+"""LLM provider interface, contracts, builders, mock provider, and task service."""
 
 from .contracts import (
     HypothesisPromptInput,
@@ -11,6 +11,7 @@ from .contracts import (
 from .mock_provider import MockLLMProvider
 from .prompt_builder import LLMPromptBuilder
 from .provider import LLMMessage, LLMProvider, LLMRequest, LLMResponse
+from .task_service import LLMTaskService
 
 __all__ = [
     "HypothesisPromptInput",
@@ -20,6 +21,7 @@ __all__ = [
     "LLMProvider",
     "LLMRequest",
     "LLMResponse",
+    "LLMTaskService",
     "MockLLMProvider",
     "ResultCritiqueInput",
     "ResultCritiqueOutput",
