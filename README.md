@@ -110,6 +110,13 @@ BacktestEngine.prepare(ir, gc) → run() → collect_results()
       │
       ▼
 BacktestExecutionResult  (status, metrics, artifacts, stdout/stderr)
+
+  Layer 3B.4 — Data Detection  (src/data/)
+LeanDataManager(workspace_dir)  [implemented — Phase 3B.4]
+  ├── requirements_from_ir(ir)       → list[LeanDataRequirement]
+  ├── support_requirements_from_ir() → list[LeanSupportRequirement]
+  ├── missing_requirements()         → filtered list
+  └── summarize_requirements()       → formatted report string
 ```
 
 **Why three separate layers?**
@@ -521,9 +528,60 @@ BacktestExecutionResult (metrics, stdout, stderr, artifacts)
 Run `python -m src.cli env-check` to verify your environment before running backtests.
 
 The `run-backtest` command creates a `lean-workspace/` directory at the project root containing:
-- `lean.json` — minimal LEAN workspace config
-- `data/` — market data directory (populate for live backtests)
-- `projects/<spec-name>/` — generated LEAN project files
+- `lean.json` — LEAN workspace config (with `job-organization-id` required by lean CLI v1.0.x+)
+- `data/` — market data directory (populate before running backtests)
+- `<spec-name>/` — generated LEAN project files (written directly into workspace root)
+
+> **Note:** `lean-workspace/` is gitignored. A backtest with no market data in `data/` will produce 0 trades.
+
+---
+
+### `data-check` — Detect missing LEAN data files (Phase 3B.4)
+
+```bash
+python -m src.cli data-check examples/specs/spy_momentum_demo.json
+```
+
+```
+Data Check — spy-momentum-demo-v1
+
+Workspace: /path/to/foundry/lean-workspace
+
+Required:
+  SPY equity usa daily: MISSING data/equity/usa/daily/spy.zip
+
+Support files:
+  map_files: MISSING
+  factor_files: MISSING
+```
+
+`data-check` compiles the spec, inspects the LEAN workspace's `data/` directory, and reports which files are present or absent. It **does not** download anything, call the QuantConnect API, or require credentials.
+
+All paths are shown relative to the workspace root (e.g. `data/equity/usa/daily/spy.zip`). Exits with code `0` if all data is present; code `1` if anything is missing.
+
+**What each item means:**
+
+| Item | Expected path | Notes |
+|---|---|---|
+| `SPY equity usa daily` | `data/equity/usa/daily/spy.zip` | Daily OHLCV bars for SPY |
+| `map_files` | `data/equity/usa/map_files/` | Ticker rename history — required by LEAN |
+| `factor_files` | `data/equity/usa/factor_files/` | Split/dividend adjustments — required by LEAN |
+
+**Options**
+
+```bash
+python -m src.cli data-check examples/specs/spy_momentum_demo.json \
+  --workspace-dir lean-workspace     # default
+```
+
+**Supplying market data**
+
+LEAN requires data in its own ZIP format. Options:
+1. Run `lean data download` (requires a QuantConnect account and `lean login`)
+2. Download from [QuantConnect's data library](https://www.quantconnect.com/data) manually
+3. Use the [LEAN CLI data download commands](https://www.lean.io/docs/v2/lean-cli/datasets/download)
+
+Data downloading is outside the scope of Phase 3B.4 — the `data-check` command is designed to tell you what's needed so you can obtain it through whichever path you prefer.
 
 **Available options**
 

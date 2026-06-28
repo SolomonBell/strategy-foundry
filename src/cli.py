@@ -201,6 +201,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Backtest subprocess timeout in seconds (default: 600)",
     )
 
+    # data-check
+    data_check_p = subparsers.add_parser(
+        "data-check",
+        help="Report which LEAN data files are present or missing for a strategy spec",
+    )
+    data_check_p.add_argument(
+        "spec_path", metavar="PATH", help="Path to the StrategySpec JSON file"
+    )
+    data_check_p.add_argument(
+        "--workspace-dir",
+        default="lean-workspace",
+        metavar="DIR",
+        help="LEAN workspace directory; data is expected at <workspace-dir>/data/ (default: lean-workspace/)",
+    )
+
     # env-check
     subparsers.add_parser(
         "env-check",
@@ -808,6 +823,68 @@ def cmd_run_backtest(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# data-check
+# ---------------------------------------------------------------------------
+
+
+def cmd_data_check(args: argparse.Namespace) -> int:
+    """Detect which LEAN data files are present or missing for a strategy spec.
+
+    Does NOT download anything or call the QuantConnect API.
+    Exits with code 1 if any required data or support files are missing.
+    """
+    from src.data import LeanDataManager
+
+    path = Path(args.spec_path)
+    workspace_dir = Path(args.workspace_dir).resolve()
+
+    try:
+        spec = load_strategy_spec(path)
+    except FileNotFoundError:
+        print(f"Error: File not found — {path}", file=sys.stderr)
+        return 1
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to load spec — {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        ir = StrategyCompiler().compile(spec)
+    except CompilationError as exc:
+        print("Compilation failed", file=sys.stderr)
+        for err in exc.errors:
+            print(f"  • {err}", file=sys.stderr)
+        return 1
+
+    # expected_paths are relative to workspace root (e.g. "data/equity/usa/daily/spy.zip")
+    manager = LeanDataManager(workspace_dir)
+    reqs = manager.requirements_from_ir(ir)
+    support_reqs = manager.support_requirements_from_ir(ir)
+
+    print(f"Data Check — {ir.spec_name}")
+    print()
+    print(f"Workspace: {workspace_dir}")
+    print()
+    print("Required:")
+    print(manager.summarize_requirements(reqs))
+    print()
+    print("Support files:")
+    print(manager.summarize_support_requirements(support_reqs))
+
+    missing_data = manager.missing_requirements(reqs)
+    missing_support = manager.missing_support_requirements(support_reqs)
+
+    if missing_data or missing_support:
+        print()
+        total = len(missing_data) + len(missing_support)
+        print(
+            f"  {total} item(s) missing. Run 'lean data download' or supply data manually.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # env-check
 # ---------------------------------------------------------------------------
 
@@ -889,6 +966,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_backtest_engines()
     if args.command == "run-backtest":
         return cmd_run_backtest(args)
+    if args.command == "data-check":
+        return cmd_data_check(args)
     if args.command == "env-check":
         return cmd_env_check()
 
