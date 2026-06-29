@@ -1,28 +1,35 @@
-"""ResearchCandidate → QuantStrategyDSL adapter (Phase 13B).
+"""ResearchCandidate adapters — Phases 13B and 13C.
 
 Bridges the v2 research object model back into the existing executable
-pipeline.  The downstream path is:
+pipeline:
 
     ResearchCandidate
-    → (this module) → QuantStrategyDSL
-    → QuantDSLToStrategySpecAdapter → StrategySpec
+    → ResearchCandidateToQuantDSLAdapter  → QuantStrategyDSL   (Phase 13B)
+    → ResearchCandidateToStrategySpecAdapter → StrategySpec     (Phase 13C)
     → LEAN compiler → Backtest
 
-v1 constraints:
+Phase 13B constraints:
   - Exactly one alpha factor.
   - Supported factor types: MOMENTUM, RETURN_LOOKBACK, SMA_DISTANCE.
   - ExecutionFrequency.DAILY only (QuantStrategyDSL v1 = "daily" rebalance).
   - Universe defaults to ["SPY"] — PortfolioModel v1 has no universe field.
   - Benchmark fixed to "SPY".
 
+Phase 13C:
+  - Pure composition of the two Phase 13B adapters.
+  - Contains no mapping logic of its own.
+
 Classes:
     ResearchCandidateToQuantDSLAdapter
+    ResearchCandidateToStrategySpecAdapter
 """
 
 from __future__ import annotations
 
 from src.alpha.model import AlphaFactorType
+from src.core.models import StrategySpec
 from src.execution.model import ExecutionFrequency
+from src.quant.adapter import QuantDSLToStrategySpecAdapter
 from src.quant.dsl import QuantFactor, QuantFactorType, QuantStrategyDSL
 from src.research_candidate.model import ResearchCandidate, ResearchCandidateValidator
 
@@ -142,3 +149,58 @@ class ResearchCandidateToQuantDSLAdapter:
             holding_period_days=candidate.execution_model.minimum_holding_days,
             benchmark="SPY",
         )
+
+
+# ---------------------------------------------------------------------------
+# Phase 13C — ResearchCandidate → StrategySpec (full pipeline bridge)
+# ---------------------------------------------------------------------------
+
+
+class ResearchCandidateToStrategySpecAdapter:
+    """Converts a ResearchCandidate directly to an executable StrategySpec.
+
+    Composes ResearchCandidateToQuantDSLAdapter (Phase 13B) and
+    QuantDSLToStrategySpecAdapter without duplicating any mapping logic.
+
+    Constructor arguments allow injecting custom adapter instances, which is
+    useful for testing without requiring real upstream pipeline state.
+
+    Raises:
+        ValueError: Propagated transparently from either underlying adapter.
+                    The caller sees the same error messages as when calling
+                    each adapter individually.
+
+    Usage::
+
+        spec = ResearchCandidateToStrategySpecAdapter().to_strategy_spec(candidate)
+    """
+
+    def __init__(
+        self,
+        candidate_to_quant_adapter: ResearchCandidateToQuantDSLAdapter | None = None,
+        quant_to_spec_adapter: QuantDSLToStrategySpecAdapter | None = None,
+    ) -> None:
+        self._candidate_to_quant: ResearchCandidateToQuantDSLAdapter = (
+            candidate_to_quant_adapter or ResearchCandidateToQuantDSLAdapter()
+        )
+        self._quant_to_spec: QuantDSLToStrategySpecAdapter = (
+            quant_to_spec_adapter or QuantDSLToStrategySpecAdapter()
+        )
+
+    def to_strategy_spec(self, candidate: ResearchCandidate) -> StrategySpec:
+        """Convert *candidate* to a StrategySpec.
+
+        Delegates entirely to the composed adapters.  No mapping rules here.
+
+        Args:
+            candidate: The research candidate to convert.
+
+        Returns:
+            A StrategySpec that passes StrategySpecValidator and
+            StrategyExecutabilityValidator for all v1-supported factor types.
+
+        Raises:
+            ValueError: On any constraint violation in either adapter.
+        """
+        dsl = self._candidate_to_quant.to_quant_dsl(candidate)
+        return self._quant_to_spec.to_strategy_spec(dsl)
