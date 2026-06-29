@@ -588,6 +588,67 @@ def build_parser() -> argparse.ArgumentParser:
         help="Pre-computed benchmark total return %% for ExperimentRunner (e.g. 46.0 for +46%%)",
     )
 
+    # run-ai-batch
+    ai_batch_p = subparsers.add_parser(
+        "run-ai-batch",
+        help=(
+            "Generate and evaluate N AI strategies from a ResearchCorpus, then report "
+            "the best result by score."
+        ),
+    )
+    ai_batch_p.add_argument(
+        "--corpus-path",
+        required=True,
+        metavar="PATH",
+        help="Path to a ResearchCorpus JSON file (see examples/research/sample_corpus.json)",
+    )
+    ai_batch_p.add_argument(
+        "--universe",
+        nargs="+",
+        required=True,
+        metavar="SYMBOL",
+        help="One or more ticker symbols defining the strategy universe (e.g. SPY QQQ)",
+    )
+    ai_batch_p.add_argument(
+        "--provider",
+        default="mock",
+        choices=["mock", "claude"],
+        help="LLM provider to use: mock (no API key) or claude (requires ANTHROPIC_API_KEY). "
+             "Default: mock",
+    )
+    ai_batch_p.add_argument(
+        "--model",
+        default="claude-sonnet-4-5",
+        metavar="MODEL",
+        help="Model name when --provider claude is selected (default: claude-sonnet-4-5)",
+    )
+    ai_batch_p.add_argument(
+        "--count",
+        type=int,
+        default=5,
+        metavar="N",
+        help="Number of independent AI experiment runs (default: 5)",
+    )
+    ai_batch_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="Write the full AIBatchRunResult JSON to FILE",
+    )
+    ai_batch_p.add_argument(
+        "--benchmark-symbol",
+        default=None,
+        metavar="SYMBOL",
+        help="Benchmark ticker for comparison forwarded to each run (default: None)",
+    )
+    ai_batch_p.add_argument(
+        "--benchmark-return",
+        type=float,
+        default=None,
+        metavar="PCT",
+        help="Pre-computed benchmark total return %% forwarded to each run (e.g. 46.0 for +46%%)",
+    )
+
     # env-check
     subparsers.add_parser(
         "env-check",
@@ -2214,6 +2275,120 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# run-ai-batch
+# ---------------------------------------------------------------------------
+
+
+def cmd_run_ai_batch(args: argparse.Namespace) -> int:
+    """Generate and evaluate N AI strategies from a ResearchCorpus, rank by score."""
+    from src.backtesting.results import BacktestExecutionResult, BacktestStatus
+    from src.experiments.experiment_runner import ExperimentRunner
+    from src.llm.ai_batch_runner import AIBatchResearchRunner
+    from src.llm.ai_experiment_runner import AIExperimentRunner
+    from src.llm.ai_hypothesis_service import AIHypothesisService
+    from src.llm.ai_research_pipeline import AIResearchPipeline
+    from src.llm.ai_strategy_service import AIStrategyGenerationService
+    from src.llm.task_service import LLMTaskService
+    from src.pipeline.interfaces import BacktestRunner
+    from src.research.document import ResearchCorpus
+
+    class _SimulatedBacktestRunner(BacktestRunner):
+        """Returns plausible synthetic metrics without a real engine."""
+
+        def run(self, spec) -> BacktestExecutionResult:
+            return BacktestExecutionResult(
+                engine_name="simulated",
+                strategy_name=spec.name,
+                status=BacktestStatus.COMPLETED,
+                metrics={
+                    "total_trades": 10.0,
+                    "cagr_pct": 7.5,
+                    "sharpe_ratio": 0.85,
+                    "max_drawdown_pct": 18.0,
+                    "net_profit_pct": 35.0,
+                },
+                warnings=[
+                    "Simulated backtest: results are synthetic, not from real market data."
+                ],
+            )
+
+    if args.count < 1:
+        print("Error: --count must be at least 1.", file=sys.stderr)
+        return 1
+
+    corpus_path = Path(args.corpus_path)
+    if not corpus_path.exists():
+        print(f"Error: Corpus file not found — {corpus_path}", file=sys.stderr)
+        return 1
+    try:
+        raw = json.loads(corpus_path.read_text())
+        corpus = ResearchCorpus.from_dict(raw)
+    except json.JSONDecodeError as exc:
+        print(f"Error: Invalid JSON in corpus file — {exc}", file=sys.stderr)
+        return 1
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to parse corpus — {exc}", file=sys.stderr)
+        return 1
+
+    universe = [s.strip() for s in args.universe if s.strip()]
+    if not universe:
+        print("Error: --universe must contain at least one symbol.", file=sys.stderr)
+        return 1
+
+    try:
+        provider = _build_llm_provider(args)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    task_service = LLMTaskService(provider=provider)
+    research_pipeline = AIResearchPipeline(
+        hypothesis_service=AIHypothesisService(task_service=task_service),
+        strategy_service=AIStrategyGenerationService(task_service=task_service),
+    )
+    ai_runner = AIExperimentRunner(
+        research_pipeline=research_pipeline,
+        experiment_runner=ExperimentRunner(backtest_runner=_SimulatedBacktestRunner()),
+    )
+    batch_runner = AIBatchResearchRunner(ai_experiment_runner=ai_runner)
+
+    result = batch_runner.run_batch(
+        corpus,
+        universe=universe,
+        count=args.count,
+        benchmark_symbol=args.benchmark_symbol,
+        benchmark_return=args.benchmark_return,
+    )
+
+    print("AI Batch Run")
+    print()
+    print(f"Provider:    {args.provider}")
+    print(f"Count:       {args.count}")
+    print(f"Valid:       {result.valid_count}")
+    print(f"Invalid:     {result.invalid_count}")
+
+    if result.best_item is not None and result.best_item.score is not None:
+        print(f"Best Score:  {result.best_item.score:.1f} / 100")
+        if (
+            result.best_item.result is not None
+            and result.best_item.result.strategy_spec is not None
+        ):
+            spec_name = result.best_item.result.strategy_spec.name
+            print(f"Best Strategy: {spec_name}  (id={result.best_item.strategy_id})")
+    else:
+        print("Best Score:  N/A (no valid results)")
+    print()
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(result.to_dict(), indent=2))
+        print(f"Result saved: {out_path}")
+
+    return 0 if result.valid_count > 0 else 1
+
+
+# ---------------------------------------------------------------------------
 # env-check
 # ---------------------------------------------------------------------------
 
@@ -2317,6 +2492,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_history_lineage(args)
     if args.command == "run-ai-experiment":
         return cmd_run_ai_experiment(args)
+    if args.command == "run-ai-batch":
+        return cmd_run_ai_batch(args)
     if args.command == "env-check":
         return cmd_env_check()
 
