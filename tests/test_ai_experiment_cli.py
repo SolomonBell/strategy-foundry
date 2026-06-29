@@ -92,6 +92,8 @@ def _make_args(**overrides) -> argparse.Namespace:
         output_spec=None,
         benchmark_symbol=None,
         benchmark_return=None,
+        backtest_mode="simulated",
+        workspace_dir="lean-workspace",
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)

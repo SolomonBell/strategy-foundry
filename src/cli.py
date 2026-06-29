@@ -587,6 +587,22 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PCT",
         help="Pre-computed benchmark total return %% for ExperimentRunner (e.g. 46.0 for +46%%)",
     )
+    ai_exp_p.add_argument(
+        "--backtest-mode",
+        default="simulated",
+        choices=["simulated", "real"],
+        dest="backtest_mode",
+        help="Backtest engine to use: simulated (fast, synthetic metrics) or real "
+             "(requires lean CLI + Docker). Default: simulated",
+    )
+    ai_exp_p.add_argument(
+        "--workspace-dir",
+        default="lean-workspace",
+        metavar="DIR",
+        dest="workspace_dir",
+        help="LEAN workspace directory (only used when --backtest-mode real). "
+             "Default: lean-workspace",
+    )
 
     # run-ai-batch
     ai_batch_p = subparsers.add_parser(
@@ -647,6 +663,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PCT",
         help="Pre-computed benchmark total return %% forwarded to each run (e.g. 46.0 for +46%%)",
+    )
+    ai_batch_p.add_argument(
+        "--backtest-mode",
+        default="simulated",
+        choices=["simulated", "real"],
+        dest="backtest_mode",
+        help="Backtest engine to use: simulated (fast, synthetic metrics) or real "
+             "(requires lean CLI + Docker). Default: simulated",
+    )
+    ai_batch_p.add_argument(
+        "--workspace-dir",
+        default="lean-workspace",
+        metavar="DIR",
+        dest="workspace_dir",
+        help="LEAN workspace directory (only used when --backtest-mode real). "
+             "Default: lean-workspace",
     )
 
     # inspect-ai-batch
@@ -2164,21 +2196,12 @@ def _build_llm_provider(args: argparse.Namespace):
     raise ValueError(f"Unknown provider: {args.provider!r}")
 
 
-def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
-    """Generate a strategy from a ResearchCorpus and run a deterministic experiment."""
+def _build_simulated_backtest_runner():
+    """Return a BacktestRunner that produces deterministic synthetic metrics."""
     from src.backtesting.results import BacktestExecutionResult, BacktestStatus
-    from src.experiments.experiment_runner import ExperimentRunner
-    from src.llm.ai_experiment_runner import AIExperimentRunner
-    from src.llm.ai_hypothesis_service import AIHypothesisService
-    from src.llm.ai_research_pipeline import AIResearchPipeline
-    from src.llm.ai_strategy_service import AIStrategyGenerationService
-    from src.llm.task_service import LLMTaskService
     from src.pipeline.interfaces import BacktestRunner
-    from src.research.document import ResearchCorpus
 
     class _SimulatedBacktestRunner(BacktestRunner):
-        """Returns plausible synthetic metrics without a real engine."""
-
         def run(self, spec) -> BacktestExecutionResult:
             return BacktestExecutionResult(
                 engine_name="simulated",
@@ -2195,6 +2218,40 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
                     "Simulated backtest: results are synthetic, not from real market data."
                 ],
             )
+
+    return _SimulatedBacktestRunner()
+
+
+def _build_real_backtest_runner(args: argparse.Namespace):
+    """Return a LeanBacktestRunner wired from CLI args.  Monkeypatchable for testing."""
+    from src.backtesting.lean_engine import lean_cli_available
+    from src.backtesting.lean_runner import LeanBacktestRunner
+
+    if not lean_cli_available():
+        raise ValueError(
+            "lean CLI not found — install with: pip install lean. "
+            "Use --backtest-mode simulated for development without LEAN."
+        )
+    workspace_dir = Path(getattr(args, "workspace_dir", "lean-workspace")).resolve()
+    return LeanBacktestRunner(workspace_dir=workspace_dir)
+
+
+def _build_ai_backtest_runner(mode: str, args: argparse.Namespace):
+    """Dispatch to the right BacktestRunner based on *mode*.  Monkeypatchable."""
+    if mode == "real":
+        return _build_real_backtest_runner(args)
+    return _build_simulated_backtest_runner()
+
+
+def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
+    """Generate a strategy from a ResearchCorpus and run a deterministic experiment."""
+    from src.experiments.experiment_runner import ExperimentRunner
+    from src.llm.ai_experiment_runner import AIExperimentRunner
+    from src.llm.ai_hypothesis_service import AIHypothesisService
+    from src.llm.ai_research_pipeline import AIResearchPipeline
+    from src.llm.ai_strategy_service import AIStrategyGenerationService
+    from src.llm.task_service import LLMTaskService
+    from src.research.document import ResearchCorpus
 
     # 1. Load corpus
     corpus_path = Path(args.corpus_path)
@@ -2225,6 +2282,12 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
         return 1
 
     # 4. Build AI experiment runner
+    try:
+        backtest_runner = _build_ai_backtest_runner(args.backtest_mode, args)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
     task_service = LLMTaskService(provider=provider)
     research_pipeline = AIResearchPipeline(
         hypothesis_service=AIHypothesisService(task_service=task_service),
@@ -2232,7 +2295,7 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
     )
     ai_runner = AIExperimentRunner(
         research_pipeline=research_pipeline,
-        experiment_runner=ExperimentRunner(backtest_runner=_SimulatedBacktestRunner()),
+        experiment_runner=ExperimentRunner(backtest_runner=backtest_runner),
     )
 
     # 5. Run
@@ -2292,7 +2355,6 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
 
 def cmd_run_ai_batch(args: argparse.Namespace) -> int:
     """Generate and evaluate N AI strategies from a ResearchCorpus, rank by score."""
-    from src.backtesting.results import BacktestExecutionResult, BacktestStatus
     from src.experiments.experiment_runner import ExperimentRunner
     from src.llm.ai_batch_runner import AIBatchResearchRunner
     from src.llm.ai_experiment_runner import AIExperimentRunner
@@ -2300,28 +2362,7 @@ def cmd_run_ai_batch(args: argparse.Namespace) -> int:
     from src.llm.ai_research_pipeline import AIResearchPipeline
     from src.llm.ai_strategy_service import AIStrategyGenerationService
     from src.llm.task_service import LLMTaskService
-    from src.pipeline.interfaces import BacktestRunner
     from src.research.document import ResearchCorpus
-
-    class _SimulatedBacktestRunner(BacktestRunner):
-        """Returns plausible synthetic metrics without a real engine."""
-
-        def run(self, spec) -> BacktestExecutionResult:
-            return BacktestExecutionResult(
-                engine_name="simulated",
-                strategy_name=spec.name,
-                status=BacktestStatus.COMPLETED,
-                metrics={
-                    "total_trades": 10.0,
-                    "cagr_pct": 7.5,
-                    "sharpe_ratio": 0.85,
-                    "max_drawdown_pct": 18.0,
-                    "net_profit_pct": 35.0,
-                },
-                warnings=[
-                    "Simulated backtest: results are synthetic, not from real market data."
-                ],
-            )
 
     if args.count < 1:
         print("Error: --count must be at least 1.", file=sys.stderr)
@@ -2352,6 +2393,12 @@ def cmd_run_ai_batch(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    try:
+        backtest_runner = _build_ai_backtest_runner(args.backtest_mode, args)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
     task_service = LLMTaskService(provider=provider)
     research_pipeline = AIResearchPipeline(
         hypothesis_service=AIHypothesisService(task_service=task_service),
@@ -2359,7 +2406,7 @@ def cmd_run_ai_batch(args: argparse.Namespace) -> int:
     )
     ai_runner = AIExperimentRunner(
         research_pipeline=research_pipeline,
-        experiment_runner=ExperimentRunner(backtest_runner=_SimulatedBacktestRunner()),
+        experiment_runner=ExperimentRunner(backtest_runner=backtest_runner),
     )
     batch_runner = AIBatchResearchRunner(ai_experiment_runner=ai_runner)
 

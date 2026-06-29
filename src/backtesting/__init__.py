@@ -7,6 +7,7 @@ from .lean_engine import (
     is_lean_workspace_initialized,
     lean_cli_available,
 )
+from .lean_runner import LeanBacktestRunner
 from .registry import (
     BacktestRegistry,
     PythonTemplateEngine,
@@ -28,5 +29,6 @@ __all__ = [
     "get_engine",
     "is_lean_workspace_initialized",
     "lean_cli_available",
+    "LeanBacktestRunner",
     "register_engine",
 ]
