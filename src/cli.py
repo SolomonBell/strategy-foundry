@@ -698,6 +698,63 @@ def build_parser() -> argparse.ArgumentParser:
         help="Check that the local environment is ready for Strategy Foundry",
     )
 
+    # research-pipeline-run
+    rpr_p = subparsers.add_parser(
+        "research-pipeline-run",
+        help=(
+            "Run the v2 research pipeline once: hypothesis → ResearchCandidate → StrategySpec. "
+            "Persists the run record to --store-dir."
+        ),
+    )
+    rpr_p.add_argument(
+        "--hypothesis",
+        required=True,
+        metavar="TEXT",
+        help="Research hypothesis or prompt for the pipeline",
+    )
+    rpr_p.add_argument(
+        "--universe",
+        nargs="+",
+        default=["SPY"],
+        metavar="SYMBOL",
+        help="Ticker symbols defining the strategy universe (default: SPY)",
+    )
+    rpr_p.add_argument(
+        "--provider",
+        default="mock",
+        choices=["mock", "claude"],
+        help=(
+            "LLM provider to use: mock (no API key) or claude "
+            "(requires ANTHROPIC_API_KEY). Default: mock"
+        ),
+    )
+    rpr_p.add_argument(
+        "--model",
+        default="claude-sonnet-4-5",
+        metavar="MODEL",
+        help="Model name when --provider claude is selected (default: claude-sonnet-4-5)",
+    )
+    rpr_p.add_argument(
+        "--store-dir",
+        default="data/research_pipeline_runs",
+        metavar="DIR",
+        dest="store_dir",
+        help=(
+            "Directory for persisting pipeline run records "
+            "(default: data/research_pipeline_runs)"
+        ),
+    )
+    rpr_p.add_argument(
+        "--metadata",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help=(
+            "Optional metadata key=value pairs stored on the run record "
+            "(repeatable, e.g. --metadata env=dev --metadata version=1)"
+        ),
+    )
+
     # help (explicit subcommand — same as --help but friendlier)
     subparsers.add_parser("help", help="Show this help message and exit")
 
@@ -2243,6 +2300,92 @@ def _build_ai_backtest_runner(mode: str, args: argparse.Namespace):
     return _build_simulated_backtest_runner()
 
 
+def _build_research_pipeline_runner(args: argparse.Namespace):
+    """Build a ResearchPipelineRunner from CLI args.  Monkeypatchable for testing."""
+    from src.llm.ai_hypothesis_service import AIHypothesisService
+    from src.llm.ai_research_candidate_service import AIResearchCandidateGenerationService
+    from src.llm.task_service import LLMTaskService
+    from src.research_pipeline import (
+        ResearchPipelineRunner,
+        ResearchPipelineService,
+        ResearchPipelineStore,
+    )
+
+    provider = _build_llm_provider(args)
+    task_service = LLMTaskService(provider=provider)
+    hypothesis_service = AIHypothesisService(task_service=task_service)
+    candidate_service = AIResearchCandidateGenerationService(task_service=task_service)
+    pipeline_service = ResearchPipelineService(
+        hypothesis_service=hypothesis_service,
+        research_candidate_service=candidate_service,
+    )
+    store = ResearchPipelineStore(root_dir=args.store_dir)
+    return ResearchPipelineRunner(service=pipeline_service, store=store)
+
+
+def cmd_research_pipeline_run(args: argparse.Namespace) -> int:
+    """Run the v2 research pipeline once, persist the result, and print a summary."""
+    from src.llm.contracts import StrategyGenerationInput
+
+    # Validate universe
+    universe = [s.strip() for s in args.universe if s.strip()]
+    if not universe:
+        print("Error: --universe must contain at least one symbol.", file=sys.stderr)
+        return 1
+
+    # Parse KEY=VALUE metadata pairs
+    metadata: dict = {}
+    for kv in (args.metadata or []):
+        if "=" in kv:
+            k, v = kv.split("=", 1)
+            metadata[k.strip()] = v.strip()
+
+    # Build runner
+    try:
+        runner = _build_research_pipeline_runner(args)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    inp = StrategyGenerationInput(
+        hypothesis=args.hypothesis,
+        universe=universe,
+    )
+
+    run = runner.run(inp, metadata=metadata if metadata else None)
+
+    status_label = "SUCCESS" if run.valid else "FAILED"
+    store_path = Path(args.store_dir) / f"{run.id}.json"
+
+    print("Research Pipeline Run")
+    print()
+    print(f"Provider:    {args.provider}")
+    print(f"Run ID:      {run.id}")
+    print(f"Status:      {status_label}")
+    print(f"Store:       {store_path}")
+
+    if run.errors:
+        print()
+        print(f"Errors ({len(run.errors)}):")
+        for err in run.errors:
+            print(f"  • {err}")
+
+    if run.warnings:
+        print()
+        print(f"Warnings ({len(run.warnings)}):")
+        for warn in run.warnings:
+            print(f"  • {warn}")
+
+    print()
+
+    return 0 if run.valid else 1
+
+
+# ---------------------------------------------------------------------------
+# run-ai-experiment
+# ---------------------------------------------------------------------------
+
+
 def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
     """Generate a strategy from a ResearchCorpus and run a deterministic experiment."""
     from src.experiments.experiment_runner import ExperimentRunner
@@ -2663,6 +2806,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_history_summary(args)
     if args.command == "history-lineage":
         return cmd_history_lineage(args)
+    if args.command == "research-pipeline-run":
+        return cmd_research_pipeline_run(args)
     if args.command == "run-ai-experiment":
         return cmd_run_ai_experiment(args)
     if args.command == "run-ai-batch":
