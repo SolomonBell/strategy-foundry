@@ -6,8 +6,10 @@ v1 exports:
     QuantStrategyDSL                 Complete structured strategy.
     QuantStrategyDSLValidationResult Outcome of a validation run.
     QuantStrategyDSLValidator        Validates a QuantStrategyDSL instance.
+    QuantDSLToStrategySpecAdapter    Translates DSL → StrategySpec.
 """
 
+from src.quant.adapter import QuantDSLToStrategySpecAdapter
 from src.quant.dsl import (
     QuantFactor,
     QuantFactorType,
@@ -17,6 +19,7 @@ from src.quant.dsl import (
 )
 
 __all__ = [
+    "QuantDSLToStrategySpecAdapter",
     "QuantFactor",
     "QuantFactorType",
     "QuantStrategyDSL",
