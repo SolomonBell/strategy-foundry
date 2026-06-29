@@ -15,7 +15,7 @@ executes zero trades.  This validator surfaces those gaps before an expensive
 LEAN/Docker run is attempted.
 
 Derivation:
-    _detect_sma_signals() in lean.py uses re.match(r"^sma_\d+$", s.name).
+    _detect_sma_signals() in lean.py uses re.match(r"^sma_<n>$", s.name).
     _lean_ondata_single / _lean_ondata_multi require len(sma_sigs) >= 2.
     rebalance_frequency is stored in the IR but not used in _build_lean_code().
     stop_loss_pct appears only as a comment (TODO) in the generated code.
@@ -46,6 +46,28 @@ _UNSUPPORTED_RULE_KEYWORDS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bcross[- ]?sectional\b", re.IGNORECASE), "cross-sectional logic"),
     (re.compile(r"\branking\b", re.IGNORECASE), "ranking logic"),
 ]
+
+# Keywords indicating price-vs-SMA intent (not SMA-vs-SMA crossover).
+# Mirrors lean.py _REGIME_PRICE_KEYWORDS — maintained independently.
+_REGIME_PRICE_KEYWORDS: frozenset[str] = frozenset({"price", "close"})
+
+
+def _is_price_vs_sma_regime_spec(entry_rules: str, exit_rules: str) -> bool:
+    """True when spec entry/exit rules express price-vs-SMA regime filter intent.
+
+    Requires 'above' + ('price' or 'close') in entry_rules, and 'below' +
+    ('price' or 'close') in exit_rules.  This distinguishes "price above SMA"
+    (regime filter) from "fast SMA crosses above slow SMA" (crossover intent).
+    """
+    entry_lower = entry_rules.lower()
+    exit_lower = exit_rules.lower()
+    entry_above = "above" in entry_lower and any(
+        kw in entry_lower for kw in _REGIME_PRICE_KEYWORDS
+    )
+    exit_below = "below" in exit_lower and any(
+        kw in exit_lower for kw in _REGIME_PRICE_KEYWORDS
+    )
+    return entry_above and exit_below
 
 
 # ---------------------------------------------------------------------------
@@ -163,15 +185,23 @@ class StrategyExecutabilityValidator:
                 )
                 unsupported.append("SMA crossover logic (no qualifying signals)")
             elif len(sma_signals) == 1:
-                errors.append(
-                    f"Only one SMA signal ({sma_signals[0].name}); crossover "
-                    "logic requires at least two SMA signals with different "
-                    "lookbacks."
-                )
-                unsupported.append(
-                    f"SMA crossover logic (only {sma_signals[0].name} found, "
-                    "need two)"
-                )
+                if _is_price_vs_sma_regime_spec(spec.entry_rules, spec.exit_rules):
+                    supported.append(
+                        f"Price-vs-SMA regime filter "
+                        f"(single SMA: {sma_signals[0].name})"
+                    )
+                else:
+                    errors.append(
+                        f"Only one SMA signal ({sma_signals[0].name}); crossover "
+                        "logic requires at least two SMA signals with different "
+                        "lookbacks. For a price-vs-SMA regime filter, entry_rules "
+                        "must mention 'price above SMA' and exit_rules must mention "
+                        "'price below SMA'."
+                    )
+                    unsupported.append(
+                        f"SMA crossover logic (only {sma_signals[0].name} found, "
+                        "need two)"
+                    )
             else:
                 supported.append("SMA crossover (golden-cross / death-cross)")
 

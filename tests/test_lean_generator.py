@@ -13,6 +13,7 @@ from src.generators.lean import (
     _build_config_json,
     _build_lean_code,
     _detect_sma_signals,
+    _is_price_vs_sma_regime,
     _resolution_from_frequency,
     _to_algorithm_name,
     write_lean_project,
@@ -862,3 +863,242 @@ def test_cli_file_not_found_exit_one():
 def test_cli_file_not_found_error_message():
     result = _cli("generate-lean-project", "nonexistent/spec.json")
     assert "Error" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# Phase 10E: Price-vs-SMA regime filter — detection and code generation
+# ---------------------------------------------------------------------------
+
+
+def _make_regime_ir(**overrides) -> StrategyIR:
+    """Return a single-symbol, single-SMA regime filter IR."""
+    defaults = dict(
+        spec_id="spec-regime-001",
+        spec_name="spy-regime-v1",
+        spec_version=1,
+        hypothesis_id="hyp-regime-001",
+        compiled_at=datetime(2026, 6, 27, 12, 0, 0, tzinfo=timezone.utc),
+        symbols=["SPY"],
+        benchmark="SPY",
+        frequency="daily",
+        signals=[SignalIR(name="sma_200", lookback=200, description="200-day SMA")],
+        entry_conditions=["Enter when price is above SMA_200"],
+        exit_conditions=["Exit when price falls below SMA_200"],
+        position_sizing_type="full_position",
+        position_sizing_notes="100% SPY.",
+        max_position_pct=1.0,
+        risk_management=RiskManagementIR(
+            max_position_pct=1.0,
+            stop_loss_pct=None,
+            max_drawdown_cutoff=None,
+        ),
+        in_sample_start=date(2015, 1, 5),
+        in_sample_end=date(2022, 12, 30),
+        out_of_sample_start=date(2023, 1, 3),
+        out_of_sample_end=date(2024, 12, 31),
+        rebalance_frequency="event-driven",
+    )
+    defaults.update(overrides)
+    return StrategyIR(**defaults)
+
+
+# --- _is_price_vs_sma_regime detection ---
+
+def test_regime_detected_with_price_above_sma():
+    assert _is_price_vs_sma_regime(
+        ["Enter when price is above SMA_200"],
+        ["Exit when price falls below SMA_200"],
+    ) is True
+
+
+def test_regime_detected_with_close_above_sma():
+    assert _is_price_vs_sma_regime(
+        ["Go long when close is above the 200-day SMA"],
+        ["Liquidate when close drops below the 200-day SMA"],
+    ) is True
+
+
+def test_regime_detected_mixed_price_and_close():
+    assert _is_price_vs_sma_regime(
+        ["Enter long when price is above SMA regime"],
+        ["Exit when close crosses below the SMA"],
+    ) is True
+
+
+def test_regime_not_detected_for_golden_cross_entry():
+    assert _is_price_vs_sma_regime(
+        ["Golden cross: buy when fast > slow"],
+        ["Death cross: sell when fast < slow"],
+    ) is False
+
+
+def test_regime_not_detected_for_sma_above_sma():
+    assert _is_price_vs_sma_regime(
+        ["Buy when 50-day SMA crosses above 200-day SMA"],
+        ["Sell when 50-day SMA crosses below 200-day SMA"],
+    ) is False
+
+
+def test_regime_not_detected_when_no_above_in_entry():
+    assert _is_price_vs_sma_regime(
+        ["Buy when RSI oversold"],
+        ["Sell when price drops below SMA"],
+    ) is False
+
+
+def test_regime_not_detected_when_no_below_in_exit():
+    assert _is_price_vs_sma_regime(
+        ["Enter when price is above SMA_200"],
+        ["Exit on death cross"],
+    ) is False
+
+
+def test_regime_not_detected_for_empty_lists():
+    assert _is_price_vs_sma_regime([], []) is False
+
+
+def test_regime_not_detected_for_above_without_price_close():
+    assert _is_price_vs_sma_regime(
+        ["Buy when above the 52-week high"],
+        ["Sell when below the 52-week low"],
+    ) is False
+
+
+# --- Generated code for regime filter ---
+
+def test_regime_filter_code_contains_price_greater_than_sma():
+    ir = _make_regime_ir()
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "price > sma_value" in code
+
+
+def test_regime_filter_code_contains_price_less_than_sma():
+    ir = _make_regime_ir()
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "price < sma_value" in code
+
+
+def test_regime_filter_code_reads_close_price():
+    ir = _make_regime_ir()
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "data[symbol].Close" in code
+
+
+def test_regime_filter_code_reads_sma_current_value():
+    ir = _make_regime_ir()
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "sma_200.Current.Value" in code
+
+
+def test_regime_filter_code_uses_set_holdings():
+    ir = _make_regime_ir(max_position_pct=0.9)
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "self.set_holdings(symbol, 0.9)" in code
+
+
+def test_regime_filter_code_uses_liquidate():
+    ir = _make_regime_ir()
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "self.liquidate(symbol)" in code
+
+
+def test_regime_filter_code_has_no_todo_stub():
+    ir = _make_regime_ir()
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "Only one SMA signal" not in code
+    assert "TODO: Implement entry/exit using self.sma_200" not in code
+
+
+def test_regime_filter_code_is_valid_python():
+    ir = _make_regime_ir()
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    ast.parse(code)  # must not raise
+
+
+def test_regime_filter_entry_condition_as_comment():
+    ir = _make_regime_ir(entry_conditions=["Enter when price is above SMA_200"])
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "# Enter when price is above SMA_200" in code
+
+
+def test_regime_filter_exit_condition_as_comment():
+    ir = _make_regime_ir(exit_conditions=["Exit when price falls below SMA_200"])
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "# Exit when price falls below SMA_200" in code
+
+
+# --- Non-regime single-SMA still produces stub ---
+
+def test_non_regime_one_sma_still_generates_stub():
+    """Single SMA without regime-filter rules still emits the TODO stub."""
+    ir = _make_ir(signals=[SignalIR("sma_50", 50, "50-day SMA")])
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "Only one SMA signal" in code
+
+
+def test_non_regime_one_sma_has_todo():
+    ir = _make_ir(signals=[SignalIR("sma_200", 200, "200-day SMA")])
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "TODO" in code
+
+
+# --- Crossover logic unchanged ---
+
+def test_two_sma_crossover_generates_fast_slow_logic():
+    ir = _make_ir()
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "fast > slow" in code
+    assert "fast < slow" in code
+
+
+def test_two_sma_crossover_no_price_variable():
+    """Crossover code does not reference a 'price' variable (only fast/slow SMAs)."""
+    ir = _make_ir()
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "price = data[symbol].Close" not in code
+
+
+# --- Warnings ---
+
+def test_regime_filter_no_crossover_warning():
+    ir = _make_regime_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert not any("crossover" in w.lower() for w in gc.warnings)
+
+
+def test_non_regime_one_sma_still_produces_crossover_warning():
+    ir = _make_ir(signals=[SignalIR("sma_50", 50, "50-day SMA")])
+    gc = LeanProjectGenerator().generate(ir)
+    assert any("crossover" in w.lower() for w in gc.warnings)
+
+
+# --- Metadata ---
+
+def test_regime_metadata_has_regime_filter_logic_true():
+    ir = _make_regime_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_regime_filter_logic"] is True
+
+
+def test_crossover_metadata_has_regime_filter_logic_false():
+    ir = _make_ir()  # two SMA signals → crossover
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_regime_filter_logic"] is False
+
+
+def test_non_regime_one_sma_metadata_has_regime_flag_false():
+    ir = _make_ir(signals=[SignalIR("sma_50", 50, "50-day SMA")])
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_regime_filter_logic"] is False
+
+
+def test_crossover_metadata_has_crossover_logic_true():
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_crossover_logic"] is True
+
+
+def test_regime_filter_metadata_has_crossover_logic_false():
+    ir = _make_regime_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_crossover_logic"] is False

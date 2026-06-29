@@ -53,6 +53,32 @@ def _detect_sma_signals(signals: list[SignalIR]) -> list[SignalIR]:
     return [s for s in signals if re.match(r"^sma_\d+$", s.name)]
 
 
+# Keywords indicating that the entry/exit rules compare *price* to an SMA value
+# (regime filter intent), not one SMA to another (crossover intent).
+_REGIME_PRICE_KEYWORDS: frozenset[str] = frozenset({"price", "close"})
+
+
+def _is_price_vs_sma_regime(
+    entry_conditions: list[str], exit_conditions: list[str]
+) -> bool:
+    """True when entry/exit conditions express price-vs-SMA regime filter logic.
+
+    Requires that entry text mentions 'above' together with 'price' or 'close',
+    and that exit text mentions 'below' together with 'price' or 'close'.
+    This distinguishes "price above SMA" (regime filter) from "fast SMA crosses
+    above slow SMA" (crossover), where no price/close keyword appears.
+    """
+    entry_lower = " ".join(entry_conditions).lower()
+    exit_lower = " ".join(exit_conditions).lower()
+    entry_above = "above" in entry_lower and any(
+        kw in entry_lower for kw in _REGIME_PRICE_KEYWORDS
+    )
+    exit_below = "below" in exit_lower and any(
+        kw in exit_lower for kw in _REGIME_PRICE_KEYWORDS
+    )
+    return entry_above and exit_below
+
+
 def _resolution_from_frequency(frequency: str) -> str:
     """Map an IR frequency string to a LEAN Resolution constant (uppercase style)."""
     table: dict[str, str] = {
@@ -218,16 +244,19 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
             _lean_ondata_multi(L, fast, slow, ir)
     elif len(sma_sigs) == 1:
         sig = sma_sigs[0]
-        attr = sig.name if single_sym else f"{sig.name}[symbol]"
-        L.append(f"        if not self.{attr}.IsReady:")
-        L.append("            return")
-        L.append("")
-        L.append(
-            f"        # Only one SMA signal ({sig.name}) — cannot generate crossover logic"
-        )
-        L.append(
-            f"        # TODO: Implement entry/exit using self.{sig.name}.Current.Value"
-        )
+        if single_sym and _is_price_vs_sma_regime(ir.entry_conditions, ir.exit_conditions):
+            _lean_ondata_single_regime(L, sig, ir)
+        else:
+            attr = sig.name if single_sym else f"{sig.name}[symbol]"
+            L.append(f"        if not self.{attr}.IsReady:")
+            L.append("            return")
+            L.append("")
+            L.append(
+                f"        # Only one SMA signal ({sig.name}) — cannot generate crossover logic"
+            )
+            L.append(
+                f"        # TODO: Implement entry/exit using self.{sig.name}.Current.Value"
+            )
     else:
         L.append("        # No SMA signals — cannot generate entry/exit logic")
         L.append("        # TODO: Implement on_data logic for this strategy")
@@ -274,6 +303,44 @@ def _lean_ondata_single(
     L.append(f"            self.set_holdings(symbol, {max_pct})")
     L.append("")
     L.append("        elif is_invested and fast < slow:")
+    for cond in ir.exit_conditions:
+        L.append(f"            # {cond}")
+    L.append("            self.liquidate(symbol)")
+
+
+def _lean_ondata_single_regime(
+    L: list[str],
+    sig: SignalIR,
+    ir: StrategyIR,
+) -> None:
+    """Append single-symbol price-vs-SMA regime filter on_data body to L (in-place).
+
+    Generated logic:
+      - Wait for SMA indicator to warm up (IsReady)
+      - Read close price from the data bar
+      - Enter long when not invested and price > SMA value
+      - Liquidate when invested and price < SMA value
+    """
+    primary = ir.symbols[0]
+    max_pct = ir.max_position_pct
+
+    L.append(f"        if not self.{sig.name}.IsReady:")
+    L.append("            return")
+    L.append("")
+    L.append(f'        symbol = "{primary}"')
+    L.append("        if symbol not in data:")
+    L.append("            return")
+    L.append("")
+    L.append(f"        sma_value = self.{sig.name}.Current.Value")
+    L.append("        price = data[symbol].Close")
+    L.append("        is_invested = self.portfolio[symbol].Invested")
+    L.append("")
+    L.append("        if not is_invested and price > sma_value:")
+    for cond in ir.entry_conditions:
+        L.append(f"            # {cond}")
+    L.append(f"            self.set_holdings(symbol, {max_pct})")
+    L.append("")
+    L.append("        elif is_invested and price < sma_value:")
     for cond in ir.exit_conditions:
         L.append(f"            # {cond}")
     L.append("            self.liquidate(symbol)")
@@ -366,6 +433,13 @@ class LeanProjectGenerator(BaseGenerator):
         warnings = self._collect_warnings(ir)
         config = _build_config_json(ir, algorithm_name)
 
+        sma_sigs = _detect_sma_signals(ir.signals)
+        is_regime = (
+            len(sma_sigs) == 1
+            and len(ir.symbols) == 1
+            and _is_price_vs_sma_regime(ir.entry_conditions, ir.exit_conditions)
+        )
+
         return GeneratedCode(
             target=self.target_name,
             strategy_name=ir.spec_name,
@@ -376,8 +450,9 @@ class LeanProjectGenerator(BaseGenerator):
             metadata={
                 "algorithm_name": algorithm_name,
                 "symbols": ir.symbols,
-                "sma_signal_count": len(_detect_sma_signals(ir.signals)),
-                "has_crossover_logic": len(_detect_sma_signals(ir.signals)) >= 2,
+                "sma_signal_count": len(sma_sigs),
+                "has_crossover_logic": len(sma_sigs) >= 2,
+                "has_regime_filter_logic": is_regime,
                 "config_json": config,
             },
         )
@@ -395,10 +470,15 @@ class LeanProjectGenerator(BaseGenerator):
                 "implement on_data manually"
             )
         elif len(sma_sigs) == 1:
-            warns.append(
-                f"Only one SMA signal ({sma_sigs[0].name}); "
-                "crossover requires two — implement on_data manually"
+            single_sym = len(ir.symbols) == 1
+            is_regime = single_sym and _is_price_vs_sma_regime(
+                ir.entry_conditions, ir.exit_conditions
             )
+            if not is_regime:
+                warns.append(
+                    f"Only one SMA signal ({sma_sigs[0].name}); "
+                    "crossover requires two — implement on_data manually"
+                )
 
         if ir.risk_management.stop_loss_pct is None:
             warns.append("No stop-loss defined; stop-loss comment omitted")

@@ -817,3 +817,164 @@ def test_cmd_run_ai_experiment_real_mode_does_not_call_lean_for_non_executable(
 
     cmd_run_ai_experiment(args)
     assert lean_engine_called == [], "LeanBacktestEngine must NOT be invoked"
+
+
+# ---------------------------------------------------------------------------
+# Phase 10E: Price-vs-SMA regime filter executability
+# ---------------------------------------------------------------------------
+
+
+def _make_regime_spec(**overrides) -> StrategySpec:
+    """Return a single-SMA price-vs-SMA regime filter spec."""
+    defaults = dict(
+        hypothesis_id="hyp-regime-exec-001",
+        name="spy-regime-v1",
+        description="Single-SMA price-vs-SMA regime filter.",
+        universe=["SPY"],
+        in_sample_start=date(2015, 1, 5),
+        in_sample_end=date(2021, 12, 31),
+        out_of_sample_start=date(2022, 1, 3),
+        out_of_sample_end=date(2024, 12, 31),
+        entry_rules="Enter long when price is above SMA_200.",
+        exit_rules="Exit when price falls below SMA_200.",
+        position_sizing="100% of portfolio when in position.",
+        max_position_pct=1.0,
+        benchmark="SPY",
+        stop_loss_pct=None,
+        data_frequency=DataFrequency.DAILY,
+        rebalance_frequency="event-driven",
+        signals=[
+            SignalDefinition(name="sma_200", description="200-day SMA", lookback=200),
+        ],
+    )
+    defaults.update(overrides)
+    return StrategySpec(**defaults)
+
+
+def test_regime_filter_single_sma_is_executable():
+    """One SMA signal with clear price-vs-SMA rules is now executable."""
+    spec = _make_regime_spec()
+    result = _validator().validate(spec)
+    assert result.executable is True
+
+
+def test_regime_filter_single_sma_has_no_errors():
+    spec = _make_regime_spec()
+    result = _validator().validate(spec)
+    assert result.errors == []
+
+
+def test_regime_filter_in_supported_features():
+    spec = _make_regime_spec()
+    result = _validator().validate(spec)
+    assert any("regime" in f.lower() for f in result.supported_features)
+
+
+def test_regime_filter_supported_mentions_sma_signal_name():
+    spec = _make_regime_spec()
+    result = _validator().validate(spec)
+    assert any("sma_200" in f for f in result.supported_features)
+
+
+def test_regime_filter_close_above_sma_also_detected():
+    spec = _make_regime_spec(
+        entry_rules="Go long when close is above the 200-day SMA.",
+        exit_rules="Liquidate when close drops below the 200-day SMA.",
+    )
+    result = _validator().validate(spec)
+    assert result.executable is True
+
+
+def test_regime_filter_with_different_sma_lookback():
+    spec = _make_regime_spec(
+        signals=[SignalDefinition(name="sma_50", description="50-day SMA", lookback=50)],
+        entry_rules="Enter when price is above SMA_50.",
+        exit_rules="Exit when price closes below SMA_50.",
+    )
+    result = _validator().validate(spec)
+    assert result.executable is True
+    assert any("sma_50" in f for f in result.supported_features)
+
+
+def test_single_sma_crossover_rules_still_not_executable():
+    """One SMA with crossover-style rules (no 'price'/'close') is still an error."""
+    spec = _make_spec(signals=[
+        SignalDefinition(name="sma_50", description="50-day SMA", lookback=50),
+    ])
+    result = _validator().validate(spec)
+    assert result.executable is False
+
+
+def test_single_sma_crossover_rules_error_message_mentions_regime_filter():
+    """Error message now hints at regime filter requirements."""
+    spec = _make_spec(signals=[
+        SignalDefinition(name="sma_50", description="50-day SMA", lookback=50),
+    ])
+    result = _validator().validate(spec)
+    error_text = " ".join(result.errors).lower()
+    assert "regime" in error_text or "price above" in error_text
+
+
+def test_regime_filter_no_crossover_unsupported_entry():
+    """Regime filter spec does not add 'SMA crossover logic' to unsupported."""
+    spec = _make_regime_spec()
+    result = _validator().validate(spec)
+    assert not any("crossover" in f.lower() for f in result.unsupported_features)
+
+
+def test_regime_filter_two_sma_crossover_unchanged():
+    """Two SMA signals still produce SMA crossover (not regime filter)."""
+    spec = _make_spec()  # sma_50 + sma_200, crossover entry/exit rules
+    result = _validator().validate(spec)
+    assert result.executable is True
+    assert any("crossover" in f.lower() for f in result.supported_features)
+    assert not any("regime" in f.lower() for f in result.supported_features)
+
+
+def test_momentum_signal_plus_sma_with_regime_rules_not_executable():
+    """Non-SMA signal error makes spec non-executable even if SMA regime rules present."""
+    spec = _make_spec(
+        signals=[
+            SignalDefinition(name="momentum_12m", description="12m return", lookback=252),
+            SignalDefinition(name="sma_200", description="200-day SMA", lookback=200),
+        ],
+        entry_rules="Enter when price is above SMA_200.",
+        exit_rules="Exit when price falls below SMA_200.",
+    )
+    result = _validator().validate(spec)
+    assert result.executable is False
+    assert any("momentum_12m" in e for e in result.errors)
+
+
+def test_regime_filter_lean_runner_passes_to_engine(monkeypatch):
+    """Regime filter spec passes executability pre-flight and reaches LEAN engine."""
+    from src.backtesting.lean_runner import LeanBacktestRunner
+
+    runner = LeanBacktestRunner(workspace_dir=__import__("pathlib").Path("/tmp/test-regime"))
+
+    lean_engine_called = []
+
+    class _FakeEngine:
+        def __init__(self, *a, **kw):
+            lean_engine_called.append(True)
+
+        def prepare(self, *a, **kw):
+            pass
+
+        def run(self):
+            raise RuntimeError("no docker in tests")
+
+        def collect_results(self):
+            pass
+
+        def cleanup(self):
+            pass
+
+    monkeypatch.setattr("src.backtesting.lean_engine.LeanBacktestEngine", _FakeEngine)
+
+    spec = _make_regime_spec()
+    import pytest as _pytest
+    with _pytest.raises(RuntimeError, match="no docker in tests"):
+        runner.run(spec)
+
+    assert lean_engine_called, "LeanBacktestEngine MUST be reached for regime filter spec"

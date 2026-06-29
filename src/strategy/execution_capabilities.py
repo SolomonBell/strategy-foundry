@@ -75,7 +75,10 @@ class ExecutionCapabilities:
                 "sma_<lookback>  (e.g. sma_50, sma_100, sma_200)",
             ],
             supported_strategy_types=[
-                "SMA crossover — long-only golden-cross / death-cross",
+                "SMA crossover — long-only golden-cross / death-cross "
+                "(requires two sma_<n> signals)",
+                "Price-vs-SMA regime filter — long-only, enter when price > SMA, "
+                "exit when price < SMA (requires one sma_<n> signal)",
             ],
             supported_position_sizing=[
                 "Fixed fraction: set max_position_pct to a constant value in (0, 1]",
@@ -103,10 +106,14 @@ class ExecutionCapabilities:
                 "Signal names MUST match the pattern sma_<integer> exactly "
                 "(e.g. sma_50, sma_200). Any other name produces a TODO stub — "
                 "no trades will execute.",
-                "At least two SMA signals with different lookbacks are required "
-                "to generate golden-cross / death-cross entry/exit logic.",
+                "For SMA crossover: at least two SMA signals with different "
+                "lookbacks are required (e.g. sma_50 and sma_200).",
+                "For price-vs-SMA regime filter: one SMA signal is sufficient. "
+                "entry_rules MUST mention 'price above SMA' (or 'close above SMA') "
+                "and exit_rules MUST mention 'price below SMA' (or 'close below SMA').",
                 "entry_rules and exit_rules text becomes comments in generated code. "
-                "The actual trading logic is driven entirely by signal names.",
+                "The actual trading logic is driven entirely by signal names and "
+                "price-vs-SMA comparisons.",
                 "stop_loss_pct is stored in the spec and IR but not enforced at "
                 "runtime in generated LEAN code.",
             ],

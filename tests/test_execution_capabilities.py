@@ -448,3 +448,74 @@ def test_to_prompt_text_changes_when_capabilities_change():
     original = caps.to_prompt_text()
     caps.supported_indicators.append("EMA (Exponential Moving Average)")
     assert caps.to_prompt_text() != original
+
+
+# ---------------------------------------------------------------------------
+# Phase 10E: Regime filter additions to default_v1
+# ---------------------------------------------------------------------------
+
+
+def test_default_v1_includes_regime_filter_in_strategy_types():
+    caps = ExecutionCapabilities.default_v1()
+    types_text = " ".join(caps.supported_strategy_types).lower()
+    assert "regime" in types_text
+
+
+def test_default_v1_regime_filter_mentions_price_above_sma():
+    caps = ExecutionCapabilities.default_v1()
+    types_text = " ".join(caps.supported_strategy_types).lower()
+    assert "price" in types_text and ("above" in types_text or ">" in types_text)
+
+
+def test_default_v1_regime_filter_mentions_price_below_sma():
+    caps = ExecutionCapabilities.default_v1()
+    types_text = " ".join(caps.supported_strategy_types).lower()
+    assert "below" in types_text or "<" in types_text
+
+
+def test_default_v1_regime_filter_mentions_single_sma_requirement():
+    caps = ExecutionCapabilities.default_v1()
+    types_text = " ".join(caps.supported_strategy_types).lower()
+    assert "one" in types_text or "single" in types_text
+
+
+def test_default_v1_includes_crossover_in_strategy_types():
+    """Crossover support is still present alongside the new regime filter."""
+    caps = ExecutionCapabilities.default_v1()
+    types_text = " ".join(caps.supported_strategy_types).lower()
+    assert "crossover" in types_text
+
+
+def test_default_v1_strategy_types_has_at_least_two_entries():
+    caps = ExecutionCapabilities.default_v1()
+    assert len(caps.supported_strategy_types) >= 2
+
+
+def test_default_v1_notes_mention_regime_filter():
+    caps = ExecutionCapabilities.default_v1()
+    notes_text = " ".join(caps.notes).lower()
+    assert "regime" in notes_text
+
+
+def test_default_v1_notes_mention_single_sma_for_regime():
+    caps = ExecutionCapabilities.default_v1()
+    notes_text = " ".join(caps.notes).lower()
+    assert "one sma" in notes_text or "single sma" in notes_text
+
+
+def test_default_v1_notes_mention_price_above_for_regime_entry():
+    caps = ExecutionCapabilities.default_v1()
+    notes_text = " ".join(caps.notes).lower()
+    assert "price above" in notes_text or "above sma" in notes_text
+
+
+def test_to_prompt_text_includes_regime_filter():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text().lower()
+    assert "regime" in text
+
+
+def test_to_prompt_text_includes_price_above_sma():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text().lower()
+    assert "price" in text and "above" in text
