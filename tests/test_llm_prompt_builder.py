@@ -614,3 +614,56 @@ def test_custom_capabilities_change_strategy_system(strategy_input):
     custom_system = LLMPromptBuilder(execution_capabilities=custom_caps).build_strategy_generation_request(strategy_input).messages[0].content
     assert default_system != custom_system
     assert "RSI (Relative Strength Index)" in custom_system
+
+
+# ---------------------------------------------------------------------------
+# Phase 10F-fix: no-mix rule and one-family examples in strategy system prompt
+# ---------------------------------------------------------------------------
+
+
+def test_strategy_system_includes_one_family_rule(default_strategy_system):
+    text = default_strategy_system.lower()
+    assert "exactly one" in text or "one family" in text or "one strategy family" in text
+
+
+def test_strategy_system_includes_do_not_mix_rule(default_strategy_system):
+    text = default_strategy_system.lower()
+    assert "do not mix" in text or "not mix" in text
+
+
+def test_strategy_system_preamble_removed_sma_only_hint(default_strategy_system):
+    """The stale 'prefer SMA crossover' hint must not appear — momentum is now supported."""
+    text = default_strategy_system.lower()
+    assert "prefer single-symbol sma crossover" not in text
+
+
+def test_strategy_system_preamble_removed_sma_only_signal_names(default_strategy_system):
+    """The stale 'sma_<lookback>' as the ONLY pattern must not be in preamble."""
+    # The preamble text no longer restricts to sma_ exclusively.
+    # Note: sma_<lookback> still appears in capabilities text — this tests the preamble.
+    preamble_end = default_strategy_system.find("## Execution Capabilities")
+    preamble = default_strategy_system[:preamble_end] if preamble_end != -1 else ""
+    assert "sma_<lookback>" not in preamble
+
+
+def test_strategy_system_includes_valid_sma_crossover_example(default_strategy_system):
+    assert "sma_50" in default_strategy_system and "sma_200" in default_strategy_system
+
+
+def test_strategy_system_includes_valid_momentum_example(default_strategy_system):
+    assert "momentum_252" in default_strategy_system
+
+
+def test_strategy_system_includes_invalid_section(default_strategy_system):
+    assert "INVALID" in default_strategy_system
+
+
+def test_strategy_system_includes_rejected_label(default_strategy_system):
+    assert "REJECTED" in default_strategy_system
+
+
+def test_strategy_system_mentions_all_three_signal_patterns(default_strategy_system):
+    text = default_strategy_system
+    assert "sma_<integer>" in text or "sma_<n>" in text or "sma_<lookback>" in text
+    assert "return_<integer>" in text or "return_<n>" in text or "return_" in text
+    assert "momentum_<integer>" in text or "momentum_<n>" in text or "momentum_" in text

@@ -239,4 +239,36 @@ class ExecutionCapabilities:
                 lines.append(f"- {note}")
             lines.append("")
 
+        lines.append("### One strategy family per spec — REQUIRED")
+        lines.append("")
+        lines.append(
+            "Each StrategySpec MUST use signals from exactly one family. "
+            "Do NOT mix SMA signals with return/momentum signals. "
+            "Mixing families causes the executability pre-flight to reject the spec "
+            "and the backtest will not run."
+        )
+        lines.append("")
+        lines.append("**Valid examples:**")
+        lines.append("")
+        lines.append("SMA crossover (two sma_<n> signals):")
+        lines.append('  signals: [{"name": "sma_50", ...}, {"name": "sma_200", ...}]')
+        lines.append('  entry_rules: "Buy when the 50-day SMA crosses above the 200-day SMA."')
+        lines.append('  exit_rules:  "Sell when the 50-day SMA crosses below the 200-day SMA."')
+        lines.append("")
+        lines.append("Price-vs-SMA regime filter (one sma_<n> signal):")
+        lines.append('  signals: [{"name": "sma_200", ...}]')
+        lines.append('  entry_rules: "Enter long when price is above the 200-day SMA."')
+        lines.append('  exit_rules:  "Exit when price falls below the 200-day SMA."')
+        lines.append("")
+        lines.append("Return/momentum lookback (one return_<n> or momentum_<n> signal):")
+        lines.append('  signals: [{"name": "momentum_252", ...}]')
+        lines.append('  entry_rules: "Enter long when the 252-day return is positive."')
+        lines.append('  exit_rules:  "Exit when the 252-day return is non-positive."')
+        lines.append("")
+        lines.append("**INVALID — do not generate:**")
+        lines.append("")
+        lines.append('  signals: [{"name": "momentum_252", ...}, {"name": "sma_200", ...}]')
+        lines.append("  — REJECTED: mixed SMA and return/momentum families in one spec.")
+        lines.append("")
+
         return "\n".join(lines)

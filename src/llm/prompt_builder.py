@@ -96,8 +96,10 @@ _STRATEGY_EXECUTION_PREAMBLE = (
     "Strategies that use unsupported features will compile but execute zero trades.\n\n"
     "- Generate only strategies within the supported execution capabilities below.\n"
     "- Do not use any feature listed under 'Not supported'.\n"
-    "- For v1: prefer single-symbol SMA crossover strategies.\n"
-    "- Signal names MUST follow the pattern sma_<lookback>, e.g. sma_50 and sma_200.\n\n"
+    "- Choose EXACTLY ONE strategy family per StrategySpec (see family examples below).\n"
+    "- Do NOT mix SMA signals with return/momentum signals in the same spec.\n"
+    "- Signal names MUST exactly match a supported pattern "
+    "(sma_<integer>, return_<integer>, or momentum_<integer>).\n\n"
 )
 
 # Output-format reminder appended at the very end of the strategy-generation prompt.

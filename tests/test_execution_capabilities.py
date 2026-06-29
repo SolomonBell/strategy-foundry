@@ -596,3 +596,80 @@ def test_to_prompt_text_includes_momentum_signal_pattern():
     caps = ExecutionCapabilities.default_v1()
     text = caps.to_prompt_text()
     assert "momentum_" in text
+
+
+# ---------------------------------------------------------------------------
+# Phase 10F-fix: one-family-per-spec section in to_prompt_text()
+# ---------------------------------------------------------------------------
+
+
+def test_to_prompt_text_includes_one_family_per_spec_heading():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text()
+    assert "One strategy family" in text
+
+
+def test_to_prompt_text_includes_one_family_rule():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text().lower()
+    assert "exactly one" in text or "one family" in text
+
+
+def test_to_prompt_text_includes_do_not_mix_rule():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text().lower()
+    assert "do not mix" in text or "not mix" in text
+
+
+def test_to_prompt_text_includes_mixing_rejected_statement():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text().lower()
+    assert "mixing" in text or "mix" in text
+
+
+def test_to_prompt_text_includes_valid_sma_crossover_example():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text()
+    assert "sma_50" in text and "sma_200" in text
+
+
+def test_to_prompt_text_includes_valid_regime_filter_example():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text().lower()
+    assert "regime" in text and "price" in text and "above" in text
+
+
+def test_to_prompt_text_includes_valid_momentum_lookback_example():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text()
+    assert "momentum_252" in text
+
+
+def test_to_prompt_text_includes_invalid_section_label():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text()
+    assert "INVALID" in text
+
+
+def test_to_prompt_text_includes_rejected_label():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text()
+    assert "REJECTED" in text
+
+
+def test_to_prompt_text_invalid_example_mentions_mixed_families():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text()
+    # The invalid example must show both momentum_252 and sma_200 together
+    assert "momentum_252" in text and "sma_200" in text
+
+
+def test_to_prompt_text_one_family_section_still_deterministic():
+    caps = ExecutionCapabilities.default_v1()
+    assert caps.to_prompt_text() == caps.to_prompt_text()
+
+
+def test_to_prompt_text_one_family_section_consistent_across_instances():
+    a = ExecutionCapabilities.default_v1()
+    b = ExecutionCapabilities.default_v1()
+    assert a.to_prompt_text() == b.to_prompt_text()
