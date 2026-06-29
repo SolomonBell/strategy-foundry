@@ -46,13 +46,40 @@ _HYPOTHESIS_SYSTEM = (
 
 _STRATEGY_GENERATION_SYSTEM = (
     "You are a quantitative strategy designer specializing in systematic trading. "
-    "Your task is to translate a research hypothesis into a concrete strategy specification.\n\n"
-    "Respond with a JSON object that exactly matches this schema:\n"
+    "Your task is to translate a research hypothesis into a complete StrategySpec.\n\n"
+    "## Required output\n\n"
+    "Return a JSON object with exactly this top-level structure:\n"
     "{\n"
-    '  "strategy_spec_candidate": {<StrategySpec fields as a JSON object>},\n'
-    '  "assumptions": ["<assumption made during generation>", ...],\n'
-    '  "risks": ["<known risk or gap in the specification>", ...]\n'
+    '  "strategy_spec_candidate": { <see field list below> },\n'
+    '  "assumptions": [ "<assumption 1>", ... ],\n'
+    '  "risks": [ "<risk 1>", ... ]\n'
     "}\n\n"
+    "## strategy_spec_candidate — every field below is REQUIRED\n\n"
+    '  "hypothesis_id"       : string — copy EXACTLY from the input field "hypothesis_id"\n'
+    '  "name"                : string — short kebab-case slug, e.g. "momentum-12m-v1"\n'
+    '  "description"         : string — one or two sentences describing what the strategy does\n'
+    '  "universe"            : array  — list of ticker strings taken from the input universe\n'
+    '  "in_sample_start"     : string — ISO date YYYY-MM-DD  (default: "2015-01-05")\n'
+    '  "in_sample_end"       : string — ISO date YYYY-MM-DD  (default: "2020-12-31")\n'
+    '  "out_of_sample_start" : string — ISO date YYYY-MM-DD; MUST be strictly after in_sample_end  (default: "2021-01-01")\n'
+    '  "out_of_sample_end"   : string — ISO date YYYY-MM-DD  (default: "2023-12-31")\n'
+    '  "entry_rules"         : string — specific, testable rule for entering a position\n'
+    '  "exit_rules"          : string — specific, testable rule for exiting a position\n'
+    '  "position_sizing"     : string — how position size is determined, e.g. "Equal-weight, max 20% per position"\n'
+    '  "max_position_pct"    : number — maximum portfolio fraction per position; must satisfy 0 < value <= 1.0\n'
+    '  "signals"             : array  — list of signal objects:\n'
+    '                          [ {"name": "<str>", "description": "<str>", "lookback": <int bars>} ]\n'
+    '  "stop_loss_pct"       : number — negative value for a percentage stop, e.g. -0.10 for 10%; or null\n'
+    '  "benchmark"           : string — benchmark ticker (default: "SPY")\n'
+    '  "rebalance_frequency" : string — e.g. "monthly" or "event-driven"\n\n'
+    "## Hard constraints\n\n"
+    "- hypothesis_id: copy exactly from the input — do not invent a new value.\n"
+    "- Date ordering: in_sample_start < in_sample_end < out_of_sample_start < out_of_sample_end.\n"
+    "- out_of_sample_start must be strictly after in_sample_end with no overlap.\n"
+    "- max_position_pct must be in the range (0, 1].\n"
+    "- stop_loss_pct must be a negative number (e.g. -0.10) or null — never zero or positive.\n"
+    "- entry_rules and exit_rules must be specific and testable, not vague.\n"
+    "- universe must contain only tickers from the input universe list.\n\n"
     "IMPORTANT: Return ONLY the raw JSON object above. "
     "Do not wrap it in markdown code fences (``` or ```json). "
     "Do not include any text, explanation, or prose before or after the JSON. "

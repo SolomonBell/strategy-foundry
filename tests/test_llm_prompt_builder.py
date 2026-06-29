@@ -203,6 +203,137 @@ def test_strategy_request_is_deterministic(builder, strategy_input):
 
 
 # ---------------------------------------------------------------------------
+# Strategy generation system prompt — required StrategySpec field coverage
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def strategy_system(builder, strategy_input) -> str:
+    return builder.build_strategy_generation_request(strategy_input).messages[0].content
+
+
+def test_strategy_system_mentions_hypothesis_id(strategy_system):
+    assert "hypothesis_id" in strategy_system
+
+
+def test_strategy_system_mentions_entry_rules(strategy_system):
+    assert "entry_rules" in strategy_system
+
+
+def test_strategy_system_mentions_exit_rules(strategy_system):
+    assert "exit_rules" in strategy_system
+
+
+def test_strategy_system_mentions_position_sizing(strategy_system):
+    assert "position_sizing" in strategy_system
+
+
+def test_strategy_system_mentions_max_position_pct(strategy_system):
+    assert "max_position_pct" in strategy_system
+
+
+def test_strategy_system_mentions_in_sample_start(strategy_system):
+    assert "in_sample_start" in strategy_system
+
+
+def test_strategy_system_mentions_in_sample_end(strategy_system):
+    assert "in_sample_end" in strategy_system
+
+
+def test_strategy_system_mentions_out_of_sample_start(strategy_system):
+    assert "out_of_sample_start" in strategy_system
+
+
+def test_strategy_system_mentions_out_of_sample_end(strategy_system):
+    assert "out_of_sample_end" in strategy_system
+
+
+def test_strategy_system_mentions_stop_loss_pct(strategy_system):
+    assert "stop_loss_pct" in strategy_system
+
+
+def test_strategy_system_mentions_signals(strategy_system):
+    assert "signals" in strategy_system
+
+
+def test_strategy_system_mentions_universe(strategy_system):
+    assert "universe" in strategy_system
+
+
+def test_strategy_system_mentions_benchmark(strategy_system):
+    assert "benchmark" in strategy_system
+
+
+def test_strategy_system_mentions_rebalance_frequency(strategy_system):
+    assert "rebalance_frequency" in strategy_system
+
+
+def test_strategy_system_includes_default_in_sample_start(strategy_system):
+    assert "2015-01-05" in strategy_system
+
+
+def test_strategy_system_includes_default_in_sample_end(strategy_system):
+    assert "2020-12-31" in strategy_system
+
+
+def test_strategy_system_includes_default_oos_start(strategy_system):
+    assert "2021-01-01" in strategy_system
+
+
+def test_strategy_system_includes_default_oos_end(strategy_system):
+    assert "2023-12-31" in strategy_system
+
+
+def test_strategy_system_mentions_no_overlap_constraint(strategy_system):
+    assert "overlap" in strategy_system or "strictly after" in strategy_system
+
+
+def test_strategy_system_mentions_max_position_range(strategy_system):
+    # Prompt must state the (0, 1] constraint on max_position_pct
+    assert "1.0" in strategy_system or "<= 1" in strategy_system
+
+
+def test_strategy_system_mentions_stop_loss_must_be_negative(strategy_system):
+    assert "negative" in strategy_system
+
+
+# ---------------------------------------------------------------------------
+# Strategy generation user message — hypothesis_id forwarding
+# ---------------------------------------------------------------------------
+
+
+def test_strategy_user_message_contains_hypothesis_id(builder, strategy_input):
+    req = builder.build_strategy_generation_request(strategy_input)
+    parsed = json.loads(req.messages[1].content)
+    assert "hypothesis_id" in parsed
+
+
+def test_strategy_user_message_hypothesis_id_is_nonempty_string(builder, strategy_input):
+    req = builder.build_strategy_generation_request(strategy_input)
+    parsed = json.loads(req.messages[1].content)
+    assert isinstance(parsed["hypothesis_id"], str) and parsed["hypothesis_id"]
+
+
+def test_strategy_user_message_hypothesis_id_stable_across_calls(builder, strategy_input):
+    req1 = builder.build_strategy_generation_request(strategy_input)
+    req2 = builder.build_strategy_generation_request(strategy_input)
+    id1 = json.loads(req1.messages[1].content)["hypothesis_id"]
+    id2 = json.loads(req2.messages[1].content)["hypothesis_id"]
+    assert id1 == id2
+
+
+def test_strategy_user_message_explicit_hypothesis_id_preserved(builder):
+    inp = StrategyGenerationInput(
+        hypothesis="test hyp",
+        universe=["SPY"],
+        hypothesis_id="my-explicit-id-123",
+    )
+    req = builder.build_strategy_generation_request(inp)
+    parsed = json.loads(req.messages[1].content)
+    assert parsed["hypothesis_id"] == "my-explicit-id-123"
+
+
+# ---------------------------------------------------------------------------
 # build_result_critique_request
 # ---------------------------------------------------------------------------
 

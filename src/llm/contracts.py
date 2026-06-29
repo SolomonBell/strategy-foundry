@@ -14,6 +14,7 @@ Contracts defined here:
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -108,20 +109,24 @@ class StrategyGenerationInput:
     """Input passed to an LLM when translating a hypothesis into a StrategySpec.
 
     Attributes:
-        hypothesis:  The research hypothesis to operationalise.
-        universe:    Ticker symbols for the strategy.
-        constraints: Hard constraints on the generated spec (e.g. max position size).
+        hypothesis:    The research hypothesis to operationalise.
+        universe:      Ticker symbols for the strategy.
+        constraints:   Hard constraints on the generated spec (e.g. max position size).
+        hypothesis_id: Stable identifier linking the strategy back to its hypothesis.
+                       Auto-generated as a UUID if not supplied.
     """
 
     hypothesis: str
     universe: list[str] = field(default_factory=list)
     constraints: dict[str, Any] = field(default_factory=dict)
+    hypothesis_id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "hypothesis": self.hypothesis,
             "universe": list(self.universe),
             "constraints": dict(self.constraints),
+            "hypothesis_id": self.hypothesis_id,
         }
 
     @classmethod
@@ -130,6 +135,7 @@ class StrategyGenerationInput:
             hypothesis=str(_require(data, "hypothesis")),
             universe=list(data.get("universe", [])),
             constraints=dict(data.get("constraints", {})),
+            hypothesis_id=str(data.get("hypothesis_id") or uuid.uuid4()),
         )
 
 
