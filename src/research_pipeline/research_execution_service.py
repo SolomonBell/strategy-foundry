@@ -1,0 +1,263 @@
+"""ResearchExecutionService — orchestrates the full research-to-analysis pipeline.
+
+Composes ResearchPipelineRunner, BacktestRunner, ScoreProvider, and
+AnalysisProvider into a single execute() call without duplicating any
+execution logic.  All deterministic work (backtest, scoring, analysis)
+is delegated to injected services.  No LLM call is made after
+ResearchPipelineRunner completes.
+
+Pipeline:
+    StrategyGenerationInput
+        ↓  ResearchPipelineRunner.run()
+    ResearchPipelineRun  (persisted, contains StrategySpec)
+        ↓  BacktestRunner.run()
+    BacktestExecutionResult
+        ↓  ScoreProvider.score()
+    ScoringResult
+        ↓  AnalysisProvider.analyze()
+    AnalysisReport
+        ↓  ResearchExecutionResult
+
+Classes:
+    ResearchExecutionResult
+    ResearchExecutionService
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from src.research_pipeline.research_pipeline_run import ResearchPipelineRun
+
+if TYPE_CHECKING:
+    from src.analysis.analysis_report import AnalysisReport
+    from src.backtesting.results import BacktestExecutionResult
+    from src.llm.contracts import StrategyGenerationInput
+    from src.pipeline.interfaces import AnalysisProvider, BacktestRunner, ScoreProvider
+    from src.research_pipeline.research_pipeline_runner import ResearchPipelineRunner
+    from src.scoring.score_engine import ScoringResult
+
+
+@dataclass
+class ResearchExecutionResult:
+    """All artifacts from one complete research-to-analysis execution.
+
+    Attributes:
+        pipeline_run:     Persisted record from the research pipeline stage.
+        execution_result: Backtest output; None if the backtest did not run.
+        score_result:     Scoring output; None if scoring did not run.
+        analysis_report:  Analysis output; None if analysis did not run.
+        errors:           Accumulated errors from any failed stage.
+        warnings:         Accumulated warnings from all completed stages.
+    """
+
+    pipeline_run: ResearchPipelineRun
+    execution_result: BacktestExecutionResult | None
+    score_result: ScoringResult | None
+    analysis_report: AnalysisReport | None
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def valid(self) -> bool:
+        """True when no blocking errors occurred in any stage."""
+        return len(self.errors) == 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "pipeline_run": self.pipeline_run.to_dict(),
+            "execution_result": (
+                self.execution_result.to_dict()
+                if self.execution_result is not None
+                else None
+            ),
+            "score_result": (
+                self.score_result.to_dict()
+                if self.score_result is not None
+                else None
+            ),
+            "analysis_report": (
+                self.analysis_report.to_dict()
+                if self.analysis_report is not None
+                else None
+            ),
+            "errors": list(self.errors),
+            "warnings": list(self.warnings),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ResearchExecutionResult:
+        from src.analysis.analysis_report import AnalysisReport
+        from src.backtesting.results import BacktestExecutionResult
+        from src.scoring.score_engine import ScoringResult
+
+        er_data = data.get("execution_result")
+        sr_data = data.get("score_result")
+        ar_data = data.get("analysis_report")
+
+        return cls(
+            pipeline_run=ResearchPipelineRun.from_dict(data["pipeline_run"]),
+            execution_result=(
+                BacktestExecutionResult.from_dict(er_data) if er_data is not None else None
+            ),
+            score_result=(
+                ScoringResult.from_dict(sr_data) if sr_data is not None else None
+            ),
+            analysis_report=(
+                AnalysisReport.from_dict(ar_data) if ar_data is not None else None
+            ),
+            errors=list(data.get("errors", [])),
+            warnings=list(data.get("warnings", [])),
+        )
+
+
+class ResearchExecutionService:
+    """Orchestrate research hypothesis → backtest → score → analysis in one call.
+
+    All execution logic is delegated to injected services.  This class only
+    coordinates stage sequencing, collects results, and propagates errors and
+    warnings.  It never calls an LLM after ResearchPipelineRunner completes.
+
+    Args:
+        pipeline_runner:   Generates and persists a ResearchPipelineRun.
+        backtest_runner:   Executes a StrategySpec (e.g. via LEAN).
+        score_provider:    Scores a BacktestExecutionResult.
+        analysis_provider: Produces an AnalysisReport from backtest + score.
+    """
+
+    def __init__(
+        self,
+        pipeline_runner: ResearchPipelineRunner,
+        backtest_runner: BacktestRunner,
+        score_provider: ScoreProvider,
+        analysis_provider: AnalysisProvider,
+    ) -> None:
+        self._pipeline_runner = pipeline_runner
+        self._backtest_runner = backtest_runner
+        self._score_provider = score_provider
+        self._analysis_provider = analysis_provider
+
+    def execute(
+        self,
+        input: StrategyGenerationInput,
+        metadata: dict[str, Any] | None = None,
+    ) -> ResearchExecutionResult:
+        """Run all four stages and return one structured result.
+
+        Stops at the first failed stage and returns a partial result with
+        accumulated errors and warnings.  Never invokes the LLM after stage 1.
+
+        Args:
+            input:    Research context, universe, and constraints.
+            metadata: Optional key/value pairs forwarded to the pipeline run.
+
+        Returns:
+            ResearchExecutionResult with all available artifacts.
+
+        Raises:
+            Any exception from ResearchPipelineRunner.run() (e.g. store I/O
+            errors) propagates without modification.
+        """
+        warnings: list[str] = []
+
+        # Stage 1 — research pipeline (LLM → ResearchCandidate → StrategySpec)
+        pipeline_run = self._pipeline_runner.run(input, metadata=metadata)
+        warnings.extend(pipeline_run.warnings)
+
+        if not pipeline_run.valid:
+            return ResearchExecutionResult(
+                pipeline_run=pipeline_run,
+                execution_result=None,
+                score_result=None,
+                analysis_report=None,
+                errors=list(pipeline_run.errors),
+                warnings=warnings,
+            )
+
+        strategy_spec = pipeline_run.result.strategy_spec
+        if strategy_spec is None:
+            return ResearchExecutionResult(
+                pipeline_run=pipeline_run,
+                execution_result=None,
+                score_result=None,
+                analysis_report=None,
+                errors=["pipeline produced no StrategySpec"],
+                warnings=warnings,
+            )
+
+        # Stage 2 — deterministic backtest
+        try:
+            execution_result = self._backtest_runner.run(strategy_spec)
+        except Exception as exc:
+            return ResearchExecutionResult(
+                pipeline_run=pipeline_run,
+                execution_result=None,
+                score_result=None,
+                analysis_report=None,
+                errors=[f"backtest stage failed: {exc}"],
+                warnings=warnings,
+            )
+
+        warnings.extend(execution_result.warnings)
+
+        if not _backtest_completed(execution_result):
+            bt_errors = list(execution_result.errors) or [
+                f"backtest ended with status '{execution_result.status}'"
+            ]
+            return ResearchExecutionResult(
+                pipeline_run=pipeline_run,
+                execution_result=execution_result,
+                score_result=None,
+                analysis_report=None,
+                errors=bt_errors,
+                warnings=warnings,
+            )
+
+        # Stage 3 — scoring
+        try:
+            score_result = self._score_provider.score(execution_result)
+        except Exception as exc:
+            return ResearchExecutionResult(
+                pipeline_run=pipeline_run,
+                execution_result=execution_result,
+                score_result=None,
+                analysis_report=None,
+                errors=[f"scoring stage failed: {exc}"],
+                warnings=warnings,
+            )
+
+        warnings.extend(score_result.warnings)
+
+        # Stage 4 — analysis
+        try:
+            analysis_report = self._analysis_provider.analyze(
+                strategy_spec, execution_result, score_result
+            )
+        except Exception as exc:
+            return ResearchExecutionResult(
+                pipeline_run=pipeline_run,
+                execution_result=execution_result,
+                score_result=score_result,
+                analysis_report=None,
+                errors=[f"analysis stage failed: {exc}"],
+                warnings=warnings,
+            )
+
+        warnings.extend(analysis_report.warnings)
+
+        return ResearchExecutionResult(
+            pipeline_run=pipeline_run,
+            execution_result=execution_result,
+            score_result=score_result,
+            analysis_report=analysis_report,
+            errors=[],
+            warnings=warnings,
+        )
+
+
+def _backtest_completed(result: BacktestExecutionResult) -> bool:
+    """Return True when *result* carries a COMPLETED status."""
+    from src.backtesting.results import BacktestStatus
+
+    return result.status == BacktestStatus.COMPLETED
