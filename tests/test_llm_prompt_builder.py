@@ -14,6 +14,7 @@ from src.llm.contracts import (
 )
 from src.llm.prompt_builder import LLMPromptBuilder
 from src.llm.provider import LLMRequest
+from src.strategy.execution_capabilities import ExecutionCapabilities
 
 
 # ---------------------------------------------------------------------------
@@ -458,3 +459,158 @@ def test_builder_makes_no_network_calls(builder, hypothesis_input):
         assert isinstance(req, LLMRequest)
     finally:
         socket.socket = original_socket
+
+
+# ---------------------------------------------------------------------------
+# Phase 10D: ExecutionCapabilities injection into strategy-generation prompt
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def default_strategy_system(strategy_input) -> str:
+    builder = LLMPromptBuilder()
+    return builder.build_strategy_generation_request(strategy_input).messages[0].content
+
+
+def test_default_builder_includes_execution_capabilities_text(default_strategy_system):
+    expected = ExecutionCapabilities.default_v1().to_prompt_text()
+    assert expected in default_strategy_system
+
+
+def test_default_builder_includes_sma_in_strategy_system(default_strategy_system):
+    assert "SMA" in default_strategy_system
+
+
+def test_default_builder_includes_sma_naming_requirement(default_strategy_system):
+    assert "sma_" in default_strategy_system.lower()
+
+
+def test_default_builder_includes_unsupported_features(default_strategy_system):
+    text = default_strategy_system.lower()
+    assert "cross-sectional" in text or "not supported" in text
+
+
+def test_default_builder_includes_rsi_macd_unsupported(default_strategy_system):
+    upper = default_strategy_system.upper()
+    assert "RSI" in upper or "MACD" in upper
+
+
+def test_default_builder_strategy_system_mentions_single_symbol(default_strategy_system):
+    text = default_strategy_system.lower()
+    assert "single" in text or "1 symbol" in text or "single-symbol" in text
+
+
+def test_default_builder_includes_execution_constraints_preamble(default_strategy_system):
+    assert "Execution Constraints" in default_strategy_system
+
+
+def test_default_builder_mentions_sma_lookback_example(default_strategy_system):
+    assert "sma_50" in default_strategy_system or "sma_200" in default_strategy_system
+
+
+def test_injected_capabilities_appear_in_strategy_prompt(strategy_input):
+    custom_caps = ExecutionCapabilities(
+        supported_universe_size=3,
+        supported_indicators=["EMA (Exponential Moving Average)"],
+        supported_signal_name_patterns=["ema_<lookback>"],
+        supported_strategy_types=["EMA crossover"],
+        supported_position_sizing=["Equal weight"],
+        supported_rebalance_frequencies=["weekly"],
+        unsupported_features=["SMA strategies"],
+        notes=["Custom test note"],
+    )
+    builder = LLMPromptBuilder(execution_capabilities=custom_caps)
+    system = builder.build_strategy_generation_request(strategy_input).messages[0].content
+    assert "EMA (Exponential Moving Average)" in system
+    assert "ema_<lookback>" in system
+    assert "Custom test note" in system
+
+
+def test_injected_capabilities_unsupported_appears(strategy_input):
+    custom_caps = ExecutionCapabilities(
+        supported_universe_size=1,
+        supported_indicators=["SMA"],
+        supported_signal_name_patterns=["sma_<lookback>"],
+        supported_strategy_types=["SMA crossover"],
+        supported_position_sizing=["Fixed fraction"],
+        supported_rebalance_frequencies=["event-driven"],
+        unsupported_features=["CUSTOM_UNSUPPORTED_FEATURE_XYZ"],
+        notes=[],
+    )
+    builder = LLMPromptBuilder(execution_capabilities=custom_caps)
+    system = builder.build_strategy_generation_request(strategy_input).messages[0].content
+    assert "CUSTOM_UNSUPPORTED_FEATURE_XYZ" in system
+
+
+def test_injected_capabilities_not_in_hypothesis_prompt(hypothesis_input):
+    custom_caps = ExecutionCapabilities(
+        supported_universe_size=1,
+        supported_indicators=["UNIQUE_HYPOTHESIS_SENTINEL_INDICATOR"],
+        supported_signal_name_patterns=[],
+        supported_strategy_types=[],
+        supported_position_sizing=[],
+        supported_rebalance_frequencies=[],
+        unsupported_features=[],
+        notes=[],
+    )
+    builder = LLMPromptBuilder(execution_capabilities=custom_caps)
+    system = builder.build_hypothesis_request(hypothesis_input).messages[0].content
+    assert "UNIQUE_HYPOTHESIS_SENTINEL_INDICATOR" not in system
+
+
+def test_injected_capabilities_not_in_critique_prompt(critique_input):
+    custom_caps = ExecutionCapabilities(
+        supported_universe_size=1,
+        supported_indicators=["UNIQUE_CRITIQUE_SENTINEL_INDICATOR"],
+        supported_signal_name_patterns=[],
+        supported_strategy_types=[],
+        supported_position_sizing=[],
+        supported_rebalance_frequencies=[],
+        unsupported_features=[],
+        notes=[],
+    )
+    builder = LLMPromptBuilder(execution_capabilities=custom_caps)
+    system = builder.build_result_critique_request(critique_input).messages[0].content
+    assert "UNIQUE_CRITIQUE_SENTINEL_INDICATOR" not in system
+
+
+def test_default_builder_strategy_system_still_includes_schema_fields(default_strategy_system):
+    for field in ("hypothesis_id", "entry_rules", "exit_rules", "signals", "universe"):
+        assert field in default_strategy_system, f"Missing field: {field}"
+
+
+def test_strategy_system_deterministic_across_builder_instances(strategy_input):
+    b1 = LLMPromptBuilder()
+    b2 = LLMPromptBuilder()
+    sys1 = b1.build_strategy_generation_request(strategy_input).messages[0].content
+    sys2 = b2.build_strategy_generation_request(strategy_input).messages[0].content
+    assert sys1 == sys2
+
+
+def test_builder_stores_execution_capabilities():
+    caps = ExecutionCapabilities.default_v1()
+    builder = LLMPromptBuilder(execution_capabilities=caps)
+    assert builder._execution_capabilities is caps
+
+
+def test_none_capabilities_uses_default_v1():
+    builder = LLMPromptBuilder(execution_capabilities=None)
+    expected_text = ExecutionCapabilities.default_v1().to_prompt_text()
+    assert builder._execution_capabilities.to_prompt_text() == expected_text
+
+
+def test_strategy_system_includes_json_output_reminder(default_strategy_system):
+    assert "Return ONLY the raw JSON" in default_strategy_system
+
+
+def test_strategy_system_ends_with_json_reminder(default_strategy_system):
+    assert default_strategy_system.rstrip().endswith("}'.")
+
+
+def test_custom_capabilities_change_strategy_system(strategy_input):
+    default_system = LLMPromptBuilder().build_strategy_generation_request(strategy_input).messages[0].content
+    custom_caps = ExecutionCapabilities.default_v1()
+    custom_caps.supported_indicators.append("RSI (Relative Strength Index)")
+    custom_system = LLMPromptBuilder(execution_capabilities=custom_caps).build_strategy_generation_request(strategy_input).messages[0].content
+    assert default_system != custom_system
+    assert "RSI (Relative Strength Index)" in custom_system

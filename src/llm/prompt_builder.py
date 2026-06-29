@@ -18,6 +18,7 @@ Builders defined here:
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING
 
 from src.llm.contracts import (
     HypothesisPromptInput,
@@ -25,6 +26,9 @@ from src.llm.contracts import (
     StrategyGenerationInput,
 )
 from src.llm.provider import LLMMessage, LLMRequest
+
+if TYPE_CHECKING:
+    from src.strategy.execution_capabilities import ExecutionCapabilities
 
 _PROMPT_VERSION = "1"
 
@@ -44,7 +48,10 @@ _HYPOTHESIS_SYSTEM = (
     "The first character of your response must be '{' and the last must be '}'."
 )
 
-_STRATEGY_GENERATION_SYSTEM = (
+# Base schema section — kept as a constant so existing field-coverage tests
+# remain stable.  Does NOT include the "IMPORTANT: Return ONLY..." trailer so
+# execution constraints can be inserted between the schema and the trailer.
+_STRATEGY_GENERATION_BASE = (
     "You are a quantitative strategy designer specializing in systematic trading. "
     "Your task is to translate a research hypothesis into a complete StrategySpec.\n\n"
     "## Required output\n\n"
@@ -80,6 +87,21 @@ _STRATEGY_GENERATION_SYSTEM = (
     "- stop_loss_pct must be a negative number (e.g. -0.10) or null — never zero or positive.\n"
     "- entry_rules and exit_rules must be specific and testable, not vague.\n"
     "- universe must contain only tickers from the input universe list.\n\n"
+)
+
+# Preamble that introduces the execution capabilities section to Claude.
+_STRATEGY_EXECUTION_PREAMBLE = (
+    "## CRITICAL: Execution Constraints\n\n"
+    "You MUST generate only strategies supported by the current backtesting engine. "
+    "Strategies that use unsupported features will compile but execute zero trades.\n\n"
+    "- Generate only strategies within the supported execution capabilities below.\n"
+    "- Do not use any feature listed under 'Not supported'.\n"
+    "- For v1: prefer single-symbol SMA crossover strategies.\n"
+    "- Signal names MUST follow the pattern sma_<lookback>, e.g. sma_50 and sma_200.\n\n"
+)
+
+# Output-format reminder appended at the very end of the strategy-generation prompt.
+_JSON_ONLY_REMINDER = (
     "IMPORTANT: Return ONLY the raw JSON object above. "
     "Do not wrap it in markdown code fences (``` or ```json). "
     "Do not include any text, explanation, or prose before or after the JSON. "
@@ -106,6 +128,17 @@ def _serialize(data: dict) -> str:
     return json.dumps(data, sort_keys=True, indent=2)
 
 
+def _build_strategy_system(caps: ExecutionCapabilities) -> str:
+    """Assemble the strategy-generation system prompt with execution capabilities."""
+    return (
+        _STRATEGY_GENERATION_BASE
+        + _STRATEGY_EXECUTION_PREAMBLE
+        + caps.to_prompt_text()
+        + "\n"
+        + _JSON_ONLY_REMINDER
+    )
+
+
 class LLMPromptBuilder:
     """Builds deterministic LLMRequest objects from structured contract inputs.
 
@@ -119,6 +152,18 @@ class LLMPromptBuilder:
         response = provider.complete(request)
         output = HypothesisPromptOutput.from_dict(json.loads(response.content))
     """
+
+    def __init__(
+        self,
+        execution_capabilities: ExecutionCapabilities | None = None,
+    ) -> None:
+        from src.strategy.execution_capabilities import ExecutionCapabilities as _EC
+
+        self._execution_capabilities: ExecutionCapabilities = (
+            execution_capabilities
+            if execution_capabilities is not None
+            else _EC.default_v1()
+        )
 
     def build_hypothesis_request(self, inp: HypothesisPromptInput) -> LLMRequest:
         """Build a hypothesis-generation request from *inp*.
@@ -153,9 +198,10 @@ class LLMPromptBuilder:
         Returns:
             LLMRequest with system + user messages and strategy-generation metadata.
         """
+        system = _build_strategy_system(self._execution_capabilities)
         return LLMRequest(
             messages=[
-                LLMMessage(role="system", content=_STRATEGY_GENERATION_SYSTEM),
+                LLMMessage(role="system", content=system),
                 LLMMessage(role="user", content=_serialize(inp.to_dict())),
             ],
             temperature=0.0,
