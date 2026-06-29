@@ -30,6 +30,10 @@ from src.llm.strategy_candidate_validator import (
     StrategyCandidateValidator,
 )
 from src.llm.task_service import LLMTaskService
+from src.strategy.executability_validator import (
+    ExecutabilityValidationResult,
+    StrategyExecutabilityValidator,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -438,3 +442,450 @@ def test_works_with_different_hypotheses():
     r2 = svc.generate_strategy(StrategyGenerationInput(hypothesis="value"))
     assert r1.valid is True
     assert r2.valid is True
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H fixtures — executability retry
+#
+# _VALID_SPEC_JSON uses signal name "momentum" (no integer suffix) which passes
+# StrategyCandidateValidator (structural) but fails StrategyExecutabilityValidator
+# (no supported pattern match).  This makes it the natural "non-executable"
+# fixture for retry tests.
+#
+# _EXECUTABLE_SMA_JSON uses sma_50 + sma_200 — structurally valid AND executable
+# (golden-cross crossover).  Used as the successful retry response.
+#
+# _MIXED_SIGNALS_JSON uses momentum_252 + sma_200 — structurally valid but fails
+# executability with the "Mixed SMA and return/momentum signals" error.
+# ---------------------------------------------------------------------------
+
+_EXECUTABLE_SMA_JSON: str = json.dumps({
+    "strategy_spec_candidate": {
+        "hypothesis_id": "hyp-abc-123",
+        "name": "sma-crossover-v1",
+        "description": "SMA 50/200 golden cross strategy.",
+        "universe": ["SPY"],
+        "in_sample_start": "2015-01-05",
+        "in_sample_end": "2020-12-31",
+        "out_of_sample_start": "2021-01-01",
+        "out_of_sample_end": "2023-12-31",
+        "entry_rules": "Buy when the 50-day SMA crosses above the 200-day SMA.",
+        "exit_rules": "Sell when the 50-day SMA crosses below the 200-day SMA.",
+        "position_sizing": "Full position, 100%.",
+        "max_position_pct": 1.0,
+        "stop_loss_pct": None,
+        "signals": [
+            {"name": "sma_50", "description": "50-day SMA", "lookback": 50},
+            {"name": "sma_200", "description": "200-day SMA", "lookback": 200},
+        ],
+        "benchmark": "SPY",
+        "rebalance_frequency": "event-driven",
+    },
+    "assumptions": ["SPY data available"],
+    "risks": ["whipsaw in ranging markets"],
+})
+
+_MIXED_SIGNALS_JSON: str = json.dumps({
+    "strategy_spec_candidate": {
+        "hypothesis_id": "hyp-abc-123",
+        "name": "mixed-signals-v1",
+        "description": "Mixed family strategy.",
+        "universe": ["SPY"],
+        "in_sample_start": "2015-01-05",
+        "in_sample_end": "2020-12-31",
+        "out_of_sample_start": "2021-01-01",
+        "out_of_sample_end": "2023-12-31",
+        "entry_rules": (
+            "Enter long when the 252-day return is positive "
+            "and price is above sma_200."
+        ),
+        "exit_rules": (
+            "Exit when the 252-day return is non-positive "
+            "or price is below sma_200."
+        ),
+        "position_sizing": "Full position, 100%.",
+        "max_position_pct": 1.0,
+        "stop_loss_pct": None,
+        "signals": [
+            {"name": "momentum_252", "description": "252-day momentum", "lookback": 252},
+            {"name": "sma_200", "description": "200-day SMA", "lookback": 200},
+        ],
+        "benchmark": "SPY",
+        "rebalance_frequency": "event-driven",
+    },
+    "assumptions": [],
+    "risks": [],
+})
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H test doubles
+# ---------------------------------------------------------------------------
+
+
+class _SequenceProvider(LLMProvider):
+    """Returns responses from a fixed list; the last entry repeats."""
+
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = responses
+        self._call_count = 0
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        idx = min(self._call_count, len(self._responses) - 1)
+        self._call_count += 1
+        return LLMResponse(content=self._responses[idx], model="sequence")
+
+    @property
+    def call_count(self) -> int:
+        return self._call_count
+
+
+class _RequestCapturingProvider(LLMProvider):
+    """Records every LLMRequest and returns responses from a fixed sequence."""
+
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = responses
+        self._call_count = 0
+        self.requests: list[LLMRequest] = []
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        self.requests.append(request)
+        idx = min(self._call_count, len(self._responses) - 1)
+        self._call_count += 1
+        return LLMResponse(content=self._responses[idx], model="capturing")
+
+
+class _SpyExecutabilityValidator(StrategyExecutabilityValidator):
+    """Delegates to the real validator and records each call."""
+
+    def __init__(self) -> None:
+        self.calls: list[StrategySpec] = []
+
+    def validate(self, spec: StrategySpec) -> ExecutabilityValidationResult:
+        self.calls.append(spec)
+        return super().validate(spec)
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H helpers
+# ---------------------------------------------------------------------------
+
+
+def _exec_service(
+    provider: LLMProvider,
+    executability_validator: StrategyExecutabilityValidator | None = None,
+    max_executability_retries: int = 1,
+) -> AIStrategyGenerationService:
+    task_service = LLMTaskService(provider=provider)
+    return AIStrategyGenerationService(
+        task_service=task_service,
+        executability_validator=executability_validator,
+        max_executability_retries=max_executability_retries,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — no executability validator: existing behaviour preserved
+# ---------------------------------------------------------------------------
+
+
+def test_10h_no_exec_validator_valid_spec_passes():
+    svc = _exec_service(_FixedProvider(_VALID_SPEC_JSON), executability_validator=None)
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is True
+    assert result.strategy_spec is not None
+
+
+def test_10h_no_exec_validator_structural_fail_invalid():
+    svc = _exec_service(MockLLMProvider(), executability_validator=None)
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is False
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — exec validator + executable spec: no retry
+# ---------------------------------------------------------------------------
+
+
+def test_10h_exec_validator_executable_spec_is_valid():
+    spy_ev = _SpyExecutabilityValidator()
+    svc = _exec_service(_FixedProvider(_EXECUTABLE_SMA_JSON), executability_validator=spy_ev)
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is True
+    assert result.strategy_spec is not None
+
+
+def test_10h_exec_validator_executable_spec_no_errors():
+    spy_ev = _SpyExecutabilityValidator()
+    svc = _exec_service(_FixedProvider(_EXECUTABLE_SMA_JSON), executability_validator=spy_ev)
+    result = svc.generate_strategy(_simple_input())
+    assert result.errors == []
+
+
+def test_10h_exec_validator_called_once_for_executable_spec():
+    spy_ev = _SpyExecutabilityValidator()
+    svc = _exec_service(_FixedProvider(_EXECUTABLE_SMA_JSON), executability_validator=spy_ev)
+    svc.generate_strategy(_simple_input())
+    assert len(spy_ev.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — structural failure: exec validator never called, no retry
+# ---------------------------------------------------------------------------
+
+
+def test_10h_structural_failure_exec_validator_not_called():
+    spy_ev = _SpyExecutabilityValidator()
+    svc = _exec_service(MockLLMProvider(), executability_validator=spy_ev)
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is False
+    assert len(spy_ev.calls) == 0
+
+
+def test_10h_structural_failure_returns_structural_errors():
+    spy_ev = _SpyExecutabilityValidator()
+    svc = _exec_service(MockLLMProvider(), executability_validator=spy_ev)
+    result = svc.generate_strategy(_simple_input())
+    assert len(result.errors) > 0
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — non-executable spec triggers retry
+# ---------------------------------------------------------------------------
+
+
+def test_10h_non_executable_triggers_retry_two_llm_calls():
+    # _VALID_SPEC_JSON signal name "momentum" fails executability; retry returns
+    # _EXECUTABLE_SMA_JSON which is executable.
+    provider = _SequenceProvider([_VALID_SPEC_JSON, _EXECUTABLE_SMA_JSON])
+    spy_ev = _SpyExecutabilityValidator()
+    svc = _exec_service(provider, executability_validator=spy_ev)
+    svc.generate_strategy(_simple_input())
+    assert provider.call_count == 2
+
+
+def test_10h_non_executable_exec_validator_called_twice():
+    provider = _SequenceProvider([_VALID_SPEC_JSON, _EXECUTABLE_SMA_JSON])
+    spy_ev = _SpyExecutabilityValidator()
+    svc = _exec_service(provider, executability_validator=spy_ev)
+    svc.generate_strategy(_simple_input())
+    # Called once for initial attempt, once for retry
+    assert len(spy_ev.calls) == 2
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — retry receives executability error feedback in constraints
+# ---------------------------------------------------------------------------
+
+
+def test_10h_retry_constraints_contain_feedback_key():
+    provider = _RequestCapturingProvider([_VALID_SPEC_JSON, _EXECUTABLE_SMA_JSON])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    svc.generate_strategy(_simple_input())
+    assert len(provider.requests) == 2
+    retry_user_content = provider.requests[1].messages[-1].content
+    retry_data = json.loads(retry_user_content)
+    assert "executability_retry_feedback" in retry_data.get("constraints", {})
+
+
+def test_10h_retry_feedback_mentions_rejection():
+    provider = _RequestCapturingProvider([_VALID_SPEC_JSON, _EXECUTABLE_SMA_JSON])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    svc.generate_strategy(_simple_input())
+    retry_user_content = provider.requests[1].messages[-1].content
+    retry_data = json.loads(retry_user_content)
+    feedback = retry_data["constraints"]["executability_retry_feedback"]
+    assert "rejected" in feedback.lower()
+
+
+def test_10h_retry_feedback_contains_executability_error():
+    provider = _RequestCapturingProvider([_VALID_SPEC_JSON, _EXECUTABLE_SMA_JSON])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    svc.generate_strategy(_simple_input())
+    retry_user_content = provider.requests[1].messages[-1].content
+    retry_data = json.loads(retry_user_content)
+    feedback = retry_data["constraints"]["executability_retry_feedback"]
+    # _VALID_SPEC_JSON has signal "momentum" which fails executability
+    assert "momentum" in feedback
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — retry success
+# ---------------------------------------------------------------------------
+
+
+def test_10h_retry_success_result_is_valid():
+    provider = _SequenceProvider([_VALID_SPEC_JSON, _EXECUTABLE_SMA_JSON])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is True
+    assert result.errors == []
+
+
+def test_10h_retry_success_strategy_spec_from_retry_output():
+    provider = _SequenceProvider([_VALID_SPEC_JSON, _EXECUTABLE_SMA_JSON])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    result = svc.generate_strategy(_simple_input())
+    # _EXECUTABLE_SMA_JSON names the spec "sma-crossover-v1"
+    assert result.strategy_spec is not None
+    assert result.strategy_spec.name == "sma-crossover-v1"
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — retry structural failure
+# ---------------------------------------------------------------------------
+
+
+def test_10h_retry_structural_failure_result_is_invalid():
+    invalid_json = json.dumps({"strategy_spec_candidate": {}, "assumptions": [], "risks": []})
+    provider = _SequenceProvider([_VALID_SPEC_JSON, invalid_json])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is False
+    assert result.strategy_spec is None
+
+
+def test_10h_retry_structural_failure_errors_prefixed():
+    invalid_json = json.dumps({"strategy_spec_candidate": {}, "assumptions": [], "risks": []})
+    provider = _SequenceProvider([_VALID_SPEC_JSON, invalid_json])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    result = svc.generate_strategy(_simple_input())
+    assert any("Initial candidate:" in e for e in result.errors)
+    assert any("Retry candidate:" in e for e in result.errors)
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — retry executability failure (both remain non-executable)
+# ---------------------------------------------------------------------------
+
+
+def test_10h_retry_exec_failure_result_is_invalid():
+    # Both attempts return _VALID_SPEC_JSON (non-executable)
+    provider = _SequenceProvider([_VALID_SPEC_JSON, _VALID_SPEC_JSON])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is False
+    assert result.strategy_spec is None
+
+
+def test_10h_retry_exec_failure_errors_from_both_attempts():
+    provider = _SequenceProvider([_VALID_SPEC_JSON, _VALID_SPEC_JSON])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    result = svc.generate_strategy(_simple_input())
+    assert any("Initial candidate:" in e for e in result.errors)
+    assert any("Retry candidate:" in e for e in result.errors)
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — max_executability_retries respected
+# ---------------------------------------------------------------------------
+
+
+def test_10h_max_retries_zero_no_retry():
+    provider = _SequenceProvider([_VALID_SPEC_JSON, _EXECUTABLE_SMA_JSON])
+    svc = _exec_service(
+        provider,
+        executability_validator=StrategyExecutabilityValidator(),
+        max_executability_retries=0,
+    )
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is False
+    assert provider.call_count == 1  # no retry
+
+
+def test_10h_max_retries_zero_errors_are_exec_errors():
+    provider = _SequenceProvider([_VALID_SPEC_JSON])
+    svc = _exec_service(
+        provider,
+        executability_validator=StrategyExecutabilityValidator(),
+        max_executability_retries=0,
+    )
+    result = svc.generate_strategy(_simple_input())
+    assert len(result.errors) > 0
+    # Errors come directly from executability validator, no "Initial candidate:" prefix
+    assert all("Initial candidate:" not in e for e in result.errors)
+
+
+def test_10h_max_retries_one_only_one_retry_attempted():
+    # Three responses available; with max_retries=1 only two calls should occur
+    provider = _SequenceProvider([_VALID_SPEC_JSON, _VALID_SPEC_JSON, _EXECUTABLE_SMA_JSON])
+    svc = _exec_service(
+        provider,
+        executability_validator=StrategyExecutabilityValidator(),
+        max_executability_retries=1,
+    )
+    svc.generate_strategy(_simple_input())
+    assert provider.call_count == 2  # initial + exactly one retry
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — mixed-family candidate triggers retry
+# ---------------------------------------------------------------------------
+
+
+def test_10h_mixed_family_candidate_triggers_retry():
+    provider = _SequenceProvider([_MIXED_SIGNALS_JSON, _EXECUTABLE_SMA_JSON])
+    spy_ev = _SpyExecutabilityValidator()
+    svc = _exec_service(provider, executability_validator=spy_ev)
+    svc.generate_strategy(_simple_input())
+    assert provider.call_count == 2
+
+
+def test_10h_mixed_family_error_in_retry_feedback():
+    provider = _RequestCapturingProvider([_MIXED_SIGNALS_JSON, _EXECUTABLE_SMA_JSON])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    svc.generate_strategy(_simple_input())
+    retry_user_content = provider.requests[1].messages[-1].content
+    retry_data = json.loads(retry_user_content)
+    feedback = retry_data["constraints"]["executability_retry_feedback"]
+    assert "mixed" in feedback.lower() or "Mixed" in feedback
+
+
+def test_10h_mixed_family_retry_success_valid():
+    provider = _SequenceProvider([_MIXED_SIGNALS_JSON, _EXECUTABLE_SMA_JSON])
+    svc = _exec_service(provider, executability_validator=StrategyExecutabilityValidator())
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is True
+    assert result.strategy_spec is not None
+
+
+# ---------------------------------------------------------------------------
+# Phase 10H — executability warnings merged into valid result
+# ---------------------------------------------------------------------------
+
+
+def test_10h_exec_warnings_present_in_valid_result():
+    # _EXECUTABLE_SMA_JSON has no stop_loss_pct → no exec warnings; build a
+    # spec with stop_loss_pct to get a warning from the executability validator.
+    sma_with_stop = json.dumps({
+        "strategy_spec_candidate": {
+            "hypothesis_id": "hyp-abc-123",
+            "name": "sma-with-stop-v1",
+            "description": "SMA crossover with stop loss.",
+            "universe": ["SPY"],
+            "in_sample_start": "2015-01-05",
+            "in_sample_end": "2020-12-31",
+            "out_of_sample_start": "2021-01-01",
+            "out_of_sample_end": "2023-12-31",
+            "entry_rules": "Buy when the 50-day SMA crosses above the 200-day SMA.",
+            "exit_rules": "Sell when the 50-day SMA crosses below the 200-day SMA.",
+            "position_sizing": "Full position, 100%.",
+            "max_position_pct": 1.0,
+            "stop_loss_pct": -0.10,
+            "signals": [
+                {"name": "sma_50", "description": "50-day SMA", "lookback": 50},
+                {"name": "sma_200", "description": "200-day SMA", "lookback": 200},
+            ],
+            "benchmark": "SPY",
+            "rebalance_frequency": "event-driven",
+        },
+        "assumptions": [],
+        "risks": [],
+    })
+    svc = _exec_service(
+        _FixedProvider(sma_with_stop),
+        executability_validator=StrategyExecutabilityValidator(),
+    )
+    result = svc.generate_strategy(_simple_input())
+    assert result.valid is True
+    assert any("stop" in w.lower() or "Stop" in w for w in result.warnings)
