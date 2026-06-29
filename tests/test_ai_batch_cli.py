@@ -44,24 +44,26 @@ _VALID_STRATEGY_JSON: str = json.dumps({
     "strategy_spec_candidate": {
         "hypothesis_id": "hyp-abc-123",
         "name": "momentum-v1",
-        "description": "A momentum strategy based on 12-month returns.",
+        "description": "SMA crossover strategy for CLI batch integration testing.",
         "universe": ["SPY"],
-        "in_sample_start": "2015-01-01",
+        "in_sample_start": "2015-01-05",
         "in_sample_end": "2020-12-31",
         "out_of_sample_start": "2021-01-01",
         "out_of_sample_end": "2023-12-31",
-        "entry_rules": "Buy when 12-month return exceeds cross-sectional median.",
-        "exit_rules": "Sell when 12-month return falls below cross-sectional median.",
+        "entry_rules": "Buy when the 50-day SMA crosses above the 200-day SMA.",
+        "exit_rules": "Sell when the 50-day SMA crosses below the 200-day SMA.",
         "position_sizing": "Equal weight, max 5% per position.",
         "max_position_pct": 0.05,
         "stop_loss_pct": -0.10,
         "signals": [
-            {"name": "momentum", "description": "12-month return", "lookback": 252}
+            {"name": "sma_50", "description": "50-day SMA", "lookback": 50},
+            {"name": "sma_200", "description": "200-day SMA", "lookback": 200},
         ],
         "benchmark": "SPY",
+        "rebalance_frequency": "event-driven",
     },
     "assumptions": ["daily data available"],
-    "risks": ["regime change may affect results"],
+    "risks": ["whipsaw in ranging markets"],
 })
 
 

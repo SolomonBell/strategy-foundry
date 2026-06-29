@@ -33,29 +33,32 @@ PROJECT_ROOT = Path(__file__).parent.parent
 SAMPLE_CORPUS = PROJECT_ROOT / "examples" / "research" / "sample_corpus.json"
 
 # Canned JSON that _FullFixedProvider returns for the strategy generation stage.
+# Must be structurally valid AND executability-valid (sma_50 + sma_200 crossover)
+# so that StrategyExecutabilityValidator (now wired in CLI) does not reject it.
 _VALID_STRATEGY_JSON: str = json.dumps({
     "strategy_spec_candidate": {
         "hypothesis_id": "hyp-mode-test-001",
         "name": "backtest-mode-v1",
-        "description": "Backtest mode test strategy.",
+        "description": "Backtest mode test strategy using SMA crossover.",
         "universe": ["SPY"],
         "in_sample_start": "2015-01-05",
         "in_sample_end": "2020-12-31",
         "out_of_sample_start": "2021-01-01",
         "out_of_sample_end": "2023-12-31",
-        "entry_rules": "Buy when 12-month return exceeds cross-sectional median.",
-        "exit_rules": "Sell when 12-month return falls below cross-sectional median.",
+        "entry_rules": "Buy when the 50-day SMA crosses above the 200-day SMA.",
+        "exit_rules": "Sell when the 50-day SMA crosses below the 200-day SMA.",
         "position_sizing": "Equal weight, max 20% per position.",
         "max_position_pct": 0.20,
         "stop_loss_pct": -0.10,
         "signals": [
-            {"name": "momentum_12m", "description": "12-month return", "lookback": 252}
+            {"name": "sma_50", "description": "50-day SMA", "lookback": 50},
+            {"name": "sma_200", "description": "200-day SMA", "lookback": 200},
         ],
         "benchmark": "SPY",
-        "rebalance_frequency": "monthly",
+        "rebalance_frequency": "event-driven",
     },
     "assumptions": ["daily data available"],
-    "risks": ["momentum crash risk"],
+    "risks": ["whipsaw in ranging markets"],
 })
 
 

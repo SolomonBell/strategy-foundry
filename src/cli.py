@@ -2288,10 +2288,15 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    from src.strategy.executability_validator import StrategyExecutabilityValidator
+
     task_service = LLMTaskService(provider=provider)
     research_pipeline = AIResearchPipeline(
         hypothesis_service=AIHypothesisService(task_service=task_service),
-        strategy_service=AIStrategyGenerationService(task_service=task_service),
+        strategy_service=AIStrategyGenerationService(
+            task_service=task_service,
+            executability_validator=StrategyExecutabilityValidator(),
+        ),
     )
     ai_runner = AIExperimentRunner(
         research_pipeline=research_pipeline,
@@ -2411,10 +2416,15 @@ def cmd_run_ai_batch(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    from src.strategy.executability_validator import StrategyExecutabilityValidator
+
     task_service = LLMTaskService(provider=provider)
     research_pipeline = AIResearchPipeline(
         hypothesis_service=AIHypothesisService(task_service=task_service),
-        strategy_service=AIStrategyGenerationService(task_service=task_service),
+        strategy_service=AIStrategyGenerationService(
+            task_service=task_service,
+            executability_validator=StrategyExecutabilityValidator(),
+        ),
     )
     ai_runner = AIExperimentRunner(
         research_pipeline=research_pipeline,
