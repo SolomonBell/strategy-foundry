@@ -110,6 +110,48 @@ _JSON_ONLY_REMINDER = (
     "The first character of your response must be '{' and the last must be '}'."
 )
 
+_QUANT_DSL_GENERATION_SYSTEM = (
+    "You are a quantitative strategy designer specializing in systematic factor strategies. "
+    "Your task is to translate a research hypothesis into a structured QuantStrategyDSL.\n\n"
+    "## Required output\n\n"
+    "Return a JSON object with exactly this structure:\n"
+    "{\n"
+    '  "name"                : string  — short kebab-case slug, e.g. "momentum-252-v1"\n'
+    '  "description"         : string  — one or two sentences describing the strategy\n'
+    '  "universe"            : array   — list of ticker strings from the input universe\n'
+    '  "factors"             : array   — EXACTLY ONE factor object (v1 supports one factor only)\n'
+    '  "entry_threshold"     : number  — enter long when factor score exceeds this value\n'
+    '  "exit_threshold"      : number  — exit when score falls below this; MUST be < entry_threshold\n'
+    '  "max_position_pct"    : number  — maximum portfolio fraction; must satisfy 0 < value <= 1.0\n'
+    '  "rebalance_frequency" : string  — MUST be "daily" (v1 only)\n'
+    '  "holding_period_days" : integer or null — minimum bars to hold; null means no minimum\n'
+    '  "benchmark"           : string or null  — benchmark ticker, e.g. "SPY"; or null\n'
+    "}\n\n"
+    "## Each factor object (include EXACTLY ONE) has exactly these fields\n\n"
+    "{\n"
+    '  "name"        : string  — human-readable identifier, e.g. "252d-momentum"\n'
+    '  "factor_type" : string  — MUST be one of: "momentum", "return_lookback", "sma_distance"\n'
+    '                           DO NOT use "volatility" — it is not supported in v1\n'
+    '  "lookback"    : integer — lookback window in bars; must be > 0\n'
+    '  "weight"      : number  — factor weight; must not be 0\n'
+    '  "direction"   : string  — "positive" if higher scores are bullish, '
+    '"negative" if lower scores are bullish\n'
+    "}\n\n"
+    "## Hard constraints\n\n"
+    "- factors: include EXACTLY ONE factor object. v1 supports exactly one factor per strategy.\n"
+    "- factor_type: use ONLY 'momentum', 'return_lookback', or 'sma_distance'. Never 'volatility'.\n"
+    "- entry_threshold must be strictly greater than exit_threshold.\n"
+    "- max_position_pct must be in the range (0, 1].\n"
+    "- rebalance_frequency must be exactly 'daily'.\n"
+    "- direction must be exactly 'positive' or 'negative'.\n"
+    "- universe must contain only tickers from the input universe list.\n"
+    "- lookback must be > 0; weight must not be 0.\n\n"
+    "IMPORTANT: Return ONLY the raw JSON object above. "
+    "Do not wrap it in markdown code fences (``` or ```json). "
+    "Do not include any text, explanation, or prose before or after the JSON. "
+    "The first character of your response must be '{' and the last must be '}'."
+)
+
 _RESULT_CRITIQUE_SYSTEM = (
     "You are a quantitative research critic specializing in evaluating systematic trading strategies. "
     "Your task is to produce a structured critique of a completed backtest result.\n\n"
@@ -210,6 +252,30 @@ class LLMPromptBuilder:
             metadata={
                 "prompt_type": "strategy_generation",
                 "expected_output_contract": "StrategyGenerationOutput",
+                "version": _PROMPT_VERSION,
+            },
+        )
+
+    def build_quant_dsl_generation_request(
+        self, inp: StrategyGenerationInput
+    ) -> LLMRequest:
+        """Build a quant DSL generation request from *inp*.
+
+        Args:
+            inp: Structured input containing the hypothesis and universe.
+
+        Returns:
+            LLMRequest with system + user messages and quant-dsl-generation metadata.
+        """
+        return LLMRequest(
+            messages=[
+                LLMMessage(role="system", content=_QUANT_DSL_GENERATION_SYSTEM),
+                LLMMessage(role="user", content=_serialize(inp.to_dict())),
+            ],
+            temperature=0.0,
+            metadata={
+                "prompt_type": "quant_dsl_generation",
+                "expected_output_contract": "QuantStrategyDSL",
                 "version": _PROMPT_VERSION,
             },
         )

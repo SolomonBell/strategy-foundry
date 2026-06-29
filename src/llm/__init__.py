@@ -1,5 +1,6 @@
 """LLM provider interface, contracts, builders, providers, task service, and strategy services."""
 
+from .ai_quant_service import AIQuantStrategyGenerationResult, AIQuantStrategyGenerationService
 from .ai_batch_runner import AIBatchResearchRunner, AIBatchRunItem, AIBatchRunResult
 from .batch_inspector import (
     BatchInspectionResult,
@@ -32,6 +33,8 @@ from .strategy_candidate_validator import (
 from .task_service import LLMTaskService
 
 __all__ = [
+    "AIQuantStrategyGenerationResult",
+    "AIQuantStrategyGenerationService",
     "AIBatchResearchRunner",
     "AIBatchRunItem",
     "AIBatchRunResult",
