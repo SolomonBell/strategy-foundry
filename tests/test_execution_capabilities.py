@@ -519,3 +519,80 @@ def test_to_prompt_text_includes_price_above_sma():
     caps = ExecutionCapabilities.default_v1()
     text = caps.to_prompt_text().lower()
     assert "price" in text and "above" in text
+
+
+# ---------------------------------------------------------------------------
+# Phase 10F: Momentum lookback additions to default_v1
+# ---------------------------------------------------------------------------
+
+
+def test_default_v1_includes_momentum_lookback_in_strategy_types():
+    caps = ExecutionCapabilities.default_v1()
+    types_text = " ".join(caps.supported_strategy_types).lower()
+    assert "momentum" in types_text or "lookback" in types_text
+
+
+def test_default_v1_strategy_types_has_at_least_three_entries():
+    caps = ExecutionCapabilities.default_v1()
+    assert len(caps.supported_strategy_types) >= 3
+
+
+def test_default_v1_signal_patterns_include_return():
+    caps = ExecutionCapabilities.default_v1()
+    patterns = " ".join(caps.supported_signal_name_patterns)
+    assert "return_" in patterns
+
+
+def test_default_v1_signal_patterns_include_momentum():
+    caps = ExecutionCapabilities.default_v1()
+    patterns = " ".join(caps.supported_signal_name_patterns)
+    assert "momentum_" in patterns
+
+
+def test_default_v1_signal_patterns_example_includes_return_252():
+    caps = ExecutionCapabilities.default_v1()
+    patterns = " ".join(caps.supported_signal_name_patterns)
+    assert "return_252" in patterns or "momentum_252" in patterns
+
+
+def test_default_v1_notes_mention_momentum_entry_keyword():
+    caps = ExecutionCapabilities.default_v1()
+    notes_text = " ".join(caps.notes).lower()
+    assert "positive" in notes_text or "exceeds" in notes_text or "above" in notes_text
+
+
+def test_default_v1_notes_mention_momentum_exit_keyword():
+    caps = ExecutionCapabilities.default_v1()
+    notes_text = " ".join(caps.notes).lower()
+    assert "non-positive" in notes_text or "negative" in notes_text
+
+
+def test_default_v1_notes_mention_momentum_or_return_signal():
+    caps = ExecutionCapabilities.default_v1()
+    notes_text = " ".join(caps.notes).lower()
+    assert "return_" in notes_text or "momentum_" in notes_text
+
+
+def test_default_v1_unsupported_still_mentions_momentum_12m():
+    """momentum_12m (non-integer suffix) must remain in unsupported_features."""
+    caps = ExecutionCapabilities.default_v1()
+    text = " ".join(caps.unsupported_features).lower()
+    assert "momentum_12m" in text or "return_12m" in text or "12-month" in text
+
+
+def test_to_prompt_text_includes_momentum_lookback_strategy():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text().lower()
+    assert "momentum" in text or "lookback" in text
+
+
+def test_to_prompt_text_includes_return_signal_pattern():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text()
+    assert "return_" in text
+
+
+def test_to_prompt_text_includes_momentum_signal_pattern():
+    caps = ExecutionCapabilities.default_v1()
+    text = caps.to_prompt_text()
+    assert "momentum_" in text

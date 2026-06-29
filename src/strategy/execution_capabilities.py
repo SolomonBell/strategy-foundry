@@ -70,15 +70,22 @@ class ExecutionCapabilities:
             supported_universe_size=1,
             supported_indicators=[
                 "SMA (Simple Moving Average)",
+                "RollingWindow (for return/momentum lookback — not a LEAN indicator, "
+                "a raw price window)",
             ],
             supported_signal_name_patterns=[
                 "sma_<lookback>  (e.g. sma_50, sma_100, sma_200)",
+                "return_<lookback>  (e.g. return_252)  — N-bar price return lookback",
+                "momentum_<lookback>  (e.g. momentum_252)  — N-bar price momentum lookback",
             ],
             supported_strategy_types=[
                 "SMA crossover — long-only golden-cross / death-cross "
                 "(requires two sma_<n> signals)",
                 "Price-vs-SMA regime filter — long-only, enter when price > SMA, "
                 "exit when price < SMA (requires one sma_<n> signal)",
+                "Return/momentum lookback — long-only, enter when current close > "
+                "close N bars ago, exit when current close ≤ close N bars ago "
+                "(requires one return_<n> or momentum_<n> signal with integer lookback)",
             ],
             supported_position_sizing=[
                 "Fixed fraction: set max_position_pct to a constant value in (0, 1]",
@@ -90,8 +97,10 @@ class ExecutionCapabilities:
                 "daily",
             ],
             unsupported_features=[
-                "Cross-sectional ranking or momentum",
-                "12-month return signals (momentum_12m, return_12m, etc.)",
+                "Cross-sectional ranking (relative momentum across symbols)",
+                "Non-integer-suffix return/momentum signals "
+                "(e.g. momentum_12m, return_12m — must use integer lookback, "
+                "e.g. momentum_252 or return_252)",
                 "Boolean composite signals (price_above_sma200, etc.)",
                 "Volatility-adjusted or ATR-based position sizing",
                 "RSI, MACD, Bollinger Bands, EMA, ATR, ADX",
@@ -103,17 +112,23 @@ class ExecutionCapabilities:
                 "Scheduled rebalancing (monthly, weekly, quarterly)",
             ],
             notes=[
-                "Signal names MUST match the pattern sma_<integer> exactly "
-                "(e.g. sma_50, sma_200). Any other name produces a TODO stub — "
-                "no trades will execute.",
+                "Signal names MUST match sma_<integer>, return_<integer>, or "
+                "momentum_<integer> exactly (e.g. sma_200, return_252, momentum_252). "
+                "Any other name — including non-integer suffixes like momentum_12m — "
+                "produces a TODO stub; no trades will execute.",
                 "For SMA crossover: at least two SMA signals with different "
                 "lookbacks are required (e.g. sma_50 and sma_200).",
                 "For price-vs-SMA regime filter: one SMA signal is sufficient. "
                 "entry_rules MUST mention 'price above SMA' (or 'close above SMA') "
                 "and exit_rules MUST mention 'price below SMA' (or 'close below SMA').",
+                "For return/momentum lookback: exactly one return_<n> or "
+                "momentum_<n> signal is required. entry_rules MUST contain a "
+                "positive-return keyword (positive, above, exceeds, greater). "
+                "exit_rules MUST contain a non-positive-return keyword "
+                "(negative, below, non-positive, zero, equal).",
                 "entry_rules and exit_rules text becomes comments in generated code. "
-                "The actual trading logic is driven entirely by signal names and "
-                "price-vs-SMA comparisons.",
+                "The actual trading logic is driven by signal names and "
+                "price comparisons — not by free-form prose.",
                 "stop_loss_pct is stored in the spec and IR but not enforced at "
                 "runtime in generated LEAN code.",
             ],
@@ -192,8 +207,9 @@ class ExecutionCapabilities:
             for pat in self.supported_signal_name_patterns:
                 lines.append(f"  - `{pat}`")
         lines.append(
-            "- **Minimum signals**: 2 SMA signals with different lookbacks are "
-            "required to generate entry/exit logic."
+            "- **Minimum signals**: SMA crossover requires at least two SMA "
+            "signals with different lookbacks. Price-vs-SMA regime filter and "
+            "return/momentum lookback each require exactly one signal."
         )
         if self.supported_strategy_types:
             lines.append(

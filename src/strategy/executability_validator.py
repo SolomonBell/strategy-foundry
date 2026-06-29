@@ -47,6 +47,35 @@ _UNSUPPORTED_RULE_KEYWORDS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\branking\b", re.IGNORECASE), "ranking logic"),
 ]
 
+# Matches return_<integer> and momentum_<integer> signal names.
+# Mirrors lean.py _MOMENTUM_SIGNAL_RE — maintained independently.
+_MOMENTUM_SIGNAL_RE: re.Pattern[str] = re.compile(r"^(return|momentum)_(\d+)$")
+
+# Keywords confirming positive-return entry intent.
+_MOMENTUM_ENTRY_KEYWORDS: frozenset[str] = frozenset(
+    {"positive", "above", "exceeds", "greater"}
+)
+# Keywords confirming negative/zero-return exit intent.
+_MOMENTUM_EXIT_KEYWORDS: frozenset[str] = frozenset(
+    {"negative", "below", "non-positive", "zero", "equal"}
+)
+
+
+def _is_momentum_lookback_spec(entry_rules: str, exit_rules: str) -> bool:
+    """True when spec entry/exit rules express momentum direction intent.
+
+    Entry must mention 'positive', 'above', 'exceeds', or 'greater'.
+    Exit must mention 'negative', 'below', 'non-positive', 'zero', or 'equal'.
+    Paired with a return_<n>/momentum_<n> signal, this confirms the spec is a
+    price-vs-N-bar-ago-close (momentum lookback) strategy.
+    """
+    entry_lower = entry_rules.lower()
+    exit_lower = exit_rules.lower()
+    return any(kw in entry_lower for kw in _MOMENTUM_ENTRY_KEYWORDS) and any(
+        kw in exit_lower for kw in _MOMENTUM_EXIT_KEYWORDS
+    )
+
+
 # Keywords indicating price-vs-SMA intent (not SMA-vs-SMA crossover).
 # Mirrors lean.py _REGIME_PRICE_KEYWORDS — maintained independently.
 _REGIME_PRICE_KEYWORDS: frozenset[str] = frozenset({"price", "close"})
@@ -148,11 +177,20 @@ class StrategyExecutabilityValidator:
 
         # ------------------------------------------------------------------
         # 1. Signal analysis
-        #    lean.py._detect_sma_signals() returns only signals matching
-        #    ^sma_\d+$.  Others produce TODO indicator stubs and no on_data
-        #    logic.  Two SMA signals are needed for crossover execution.
+        #    Signals are classified into three categories:
+        #      • SMA   — name matches ^sma_\d+$
+        #      • Momentum — name matches ^(return|momentum)_\d+$
+        #      • Unknown — anything else → TODO stub, no trades execute
+        #
+        #    Supported execution paths:
+        #      • SMA × 2+  → golden-cross / death-cross crossover
+        #      • SMA × 1   → price-vs-SMA regime filter (if rules match)
+        #      • Momentum × 1, no SMA → rolling-window lookback (if rules match)
+        #
+        #    Mixed SMA + momentum in one spec is not supported.
         # ------------------------------------------------------------------
         sma_signals = []
+        momentum_signals = []
 
         if not spec.signals:
             errors.append(
@@ -167,43 +205,90 @@ class StrategyExecutabilityValidator:
                     supported.append(
                         f"SMA signal: {sig.name} (lookback {sig.lookback})"
                     )
+                elif _MOMENTUM_SIGNAL_RE.match(sig.name):
+                    momentum_signals.append(sig)
                 else:
                     errors.append(
-                        f"Signal '{sig.name}' does not match the supported SMA "
-                        f"pattern (sma_<integer>); the generator emits a TODO "
+                        f"Signal '{sig.name}' does not match any supported "
+                        f"pattern (sma_<integer>, return_<integer>, or "
+                        f"momentum_<integer>); the generator emits a TODO "
                         f"stub — no real indicator or trading logic is produced "
                         f"for this signal."
                     )
-                    unsupported.append(f"Non-SMA signal: {sig.name}")
+                    unsupported.append(f"Unsupported signal: {sig.name}")
 
-            # Crossover check — independent of the per-signal errors above.
-            if len(sma_signals) == 0:
-                # All signals were non-SMA; per-signal errors already recorded.
+            if sma_signals and momentum_signals:
+                # Mixed types — no combined strategy is supported.
                 errors.append(
-                    "No SMA signals found; crossover entry/exit logic requires "
-                    "at least two signals matching sma_<integer>."
+                    "Mixed SMA and return/momentum signals are not supported; "
+                    "use either SMA signals (sma_<n>) for crossover or regime "
+                    "filter strategies, or return/momentum signals "
+                    "(return_<n> / momentum_<n>) for lookback strategies — not both."
                 )
-                unsupported.append("SMA crossover logic (no qualifying signals)")
-            elif len(sma_signals) == 1:
-                if _is_price_vs_sma_regime_spec(spec.entry_rules, spec.exit_rules):
+                for sig in momentum_signals:
+                    unsupported.append(
+                        f"Return/momentum signal (mixed with SMA): {sig.name}"
+                    )
+
+            elif sma_signals:
+                # SMA-only path: crossover (≥2) or regime filter (1 SMA).
+                if len(sma_signals) == 1:
+                    if _is_price_vs_sma_regime_spec(spec.entry_rules, spec.exit_rules):
+                        supported.append(
+                            f"Price-vs-SMA regime filter "
+                            f"(single SMA: {sma_signals[0].name})"
+                        )
+                    else:
+                        errors.append(
+                            f"Only one SMA signal ({sma_signals[0].name}); crossover "
+                            "logic requires at least two SMA signals with different "
+                            "lookbacks. For a price-vs-SMA regime filter, entry_rules "
+                            "must mention 'price above SMA' and exit_rules must mention "
+                            "'price below SMA'."
+                        )
+                        unsupported.append(
+                            f"SMA crossover logic (only {sma_signals[0].name} found, "
+                            "need two)"
+                        )
+                else:
+                    supported.append("SMA crossover (golden-cross / death-cross)")
+
+            elif momentum_signals and not errors:
+                # Return/momentum-only path; no prior unknown-signal errors.
+                if (
+                    len(momentum_signals) == 1
+                    and _is_momentum_lookback_spec(spec.entry_rules, spec.exit_rules)
+                ):
+                    sig = momentum_signals[0]
+                    m = _MOMENTUM_SIGNAL_RE.match(sig.name)
+                    lookback = int(m.group(2))
                     supported.append(
-                        f"Price-vs-SMA regime filter "
-                        f"(single SMA: {sma_signals[0].name})"
+                        f"Return/momentum lookback "
+                        f"({sig.name}, {lookback}-bar window)"
                     )
                 else:
-                    errors.append(
-                        f"Only one SMA signal ({sma_signals[0].name}); crossover "
-                        "logic requires at least two SMA signals with different "
-                        "lookbacks. For a price-vs-SMA regime filter, entry_rules "
-                        "must mention 'price above SMA' and exit_rules must mention "
-                        "'price below SMA'."
-                    )
-                    unsupported.append(
-                        f"SMA crossover logic (only {sma_signals[0].name} found, "
-                        "need two)"
-                    )
-            else:
-                supported.append("SMA crossover (golden-cross / death-cross)")
+                    if len(momentum_signals) != 1:
+                        errors.append(
+                            "Return/momentum lookback supports exactly one "
+                            f"momentum signal; {len(momentum_signals)} found."
+                        )
+                    else:
+                        errors.append(
+                            f"Signal '{momentum_signals[0].name}' is a valid "
+                            "return/momentum signal name, but entry/exit rules "
+                            "do not clearly express momentum direction. "
+                            "entry_rules must contain a positive-return keyword "
+                            "(positive, above, exceeds, greater) and exit_rules "
+                            "must contain a non-positive-return keyword "
+                            "(negative, below, non-positive, zero, equal)."
+                        )
+                    for sig in momentum_signals:
+                        unsupported.append(f"Return/momentum signal: {sig.name}")
+
+            elif momentum_signals:
+                # Momentum signals present but unknown signals already caused errors.
+                for sig in momentum_signals:
+                    unsupported.append(f"Return/momentum signal: {sig.name}")
 
         # ------------------------------------------------------------------
         # 2. Rebalance frequency

@@ -12,7 +12,9 @@ from src.generators import GeneratedCode, LeanProjectGenerator, available_target
 from src.generators.lean import (
     _build_config_json,
     _build_lean_code,
+    _detect_momentum_signals,
     _detect_sma_signals,
+    _is_momentum_lookback_lean,
     _is_price_vs_sma_regime,
     _resolution_from_frequency,
     _to_algorithm_name,
@@ -1102,3 +1104,308 @@ def test_regime_filter_metadata_has_crossover_logic_false():
     ir = _make_regime_ir()
     gc = LeanProjectGenerator().generate(ir)
     assert gc.metadata["has_crossover_logic"] is False
+
+
+# ---------------------------------------------------------------------------
+# Phase 10F: Return/Momentum Lookback — helper, detection, code, metadata
+# ---------------------------------------------------------------------------
+
+
+def _make_momentum_ir(**overrides) -> StrategyIR:
+    """Return a single-symbol, single-return-lookback momentum IR."""
+    defaults = dict(
+        spec_id="spec-momentum-001",
+        spec_name="spy-momentum-lookback-v1",
+        spec_version=1,
+        hypothesis_id="hyp-momentum-001",
+        compiled_at=datetime(2026, 6, 27, 12, 0, 0, tzinfo=timezone.utc),
+        symbols=["SPY"],
+        benchmark="SPY",
+        frequency="daily",
+        signals=[SignalIR(name="return_252", lookback=252, description="252-day return lookback")],
+        entry_conditions=["Enter when the 252-day return is positive (current close above close 252 bars ago)"],
+        exit_conditions=["Exit when the 252-day return is non-positive (current close at or below close 252 bars ago)"],
+        position_sizing_type="full_position",
+        position_sizing_notes="100% SPY.",
+        max_position_pct=1.0,
+        risk_management=RiskManagementIR(
+            max_position_pct=1.0,
+            stop_loss_pct=None,
+            max_drawdown_cutoff=None,
+        ),
+        in_sample_start=date(2015, 1, 5),
+        in_sample_end=date(2022, 12, 30),
+        out_of_sample_start=date(2023, 1, 3),
+        out_of_sample_end=date(2024, 12, 31),
+        rebalance_frequency="event-driven",
+    )
+    defaults.update(overrides)
+    return StrategyIR(**defaults)
+
+
+# --- _detect_momentum_signals ---
+
+
+def test_detect_momentum_signals_finds_return_252():
+    sigs = [SignalIR("return_252", 252, "252-day return")]
+    assert len(_detect_momentum_signals(sigs)) == 1
+
+
+def test_detect_momentum_signals_finds_momentum_252():
+    sigs = [SignalIR("momentum_252", 252, "252-day momentum")]
+    assert len(_detect_momentum_signals(sigs)) == 1
+
+
+def test_detect_momentum_signals_does_not_find_momentum_12m():
+    """momentum_12m has non-integer suffix — does not match ^(return|momentum)_<n>$."""
+    sigs = [SignalIR("momentum_12m", 252, "12-month momentum")]
+    assert len(_detect_momentum_signals(sigs)) == 0
+
+
+def test_detect_momentum_signals_does_not_find_sma():
+    sigs = [SignalIR("sma_50", 50, "50-day SMA"), SignalIR("sma_200", 200, "200-day SMA")]
+    assert len(_detect_momentum_signals(sigs)) == 0
+
+
+def test_detect_momentum_signals_empty():
+    assert _detect_momentum_signals([]) == []
+
+
+def test_detect_momentum_signals_finds_multiple():
+    sigs = [
+        SignalIR("return_126", 126, "126-day return"),
+        SignalIR("momentum_252", 252, "252-day momentum"),
+    ]
+    assert len(_detect_momentum_signals(sigs)) == 2
+
+
+def test_detect_momentum_signals_does_not_find_rsi():
+    sigs = [SignalIR("rsi_14", 14, "RSI-14")]
+    assert len(_detect_momentum_signals(sigs)) == 0
+
+
+# --- _is_momentum_lookback_lean ---
+
+
+def test_momentum_lookback_lean_detected_positive_return():
+    assert _is_momentum_lookback_lean(
+        ["Enter when the 252-day return is positive"],
+        ["Exit when the 252-day return is non-positive"],
+    ) is True
+
+
+def test_momentum_lookback_lean_detected_above_below():
+    assert _is_momentum_lookback_lean(
+        ["Enter when current close is above close 252 bars ago"],
+        ["Exit when current close is below or equal to close 252 bars ago"],
+    ) is True
+
+
+def test_momentum_lookback_lean_detected_exceeds_zero():
+    assert _is_momentum_lookback_lean(
+        ["Enter when 12-month return exceeds zero"],
+        ["Exit when return is zero or negative"],
+    ) is True
+
+
+def test_momentum_lookback_lean_detected_greater_equal():
+    assert _is_momentum_lookback_lean(
+        ["Buy when return is greater than zero"],
+        ["Sell when return equals zero or falls below"],
+    ) is True
+
+
+def test_momentum_lookback_lean_not_detected_for_golden_cross():
+    assert _is_momentum_lookback_lean(
+        ["Golden cross: buy when fast > slow"],
+        ["Death cross: sell when fast < slow"],
+    ) is False
+
+
+def test_momentum_lookback_lean_not_detected_for_empty():
+    assert _is_momentum_lookback_lean([], []) is False
+
+
+def test_momentum_lookback_lean_not_detected_missing_entry_keyword():
+    assert _is_momentum_lookback_lean(
+        ["Buy based on quantitative model"],
+        ["Sell when return is negative"],
+    ) is False
+
+
+def test_momentum_lookback_lean_not_detected_missing_exit_keyword():
+    assert _is_momentum_lookback_lean(
+        ["Enter when return is positive"],
+        ["Exit on signal"],
+    ) is False
+
+
+# --- Generated LEAN code for momentum lookback ---
+
+
+def test_momentum_code_contains_rolling_window():
+    ir = _make_momentum_ir()
+    assert "RollingWindow[float]" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_window_size_is_lookback_plus_one():
+    ir = _make_momentum_ir(signals=[SignalIR("return_252", 252, "252-day return")])
+    assert "RollingWindow[float](253)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_contains_window_add():
+    ir = _make_momentum_ir()
+    assert "return_252_window.Add(data[symbol].Close)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_contains_current_close_gt_lookback():
+    ir = _make_momentum_ir()
+    assert "current_close > lookback_close" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_contains_current_close_leq_lookback():
+    ir = _make_momentum_ir()
+    assert "current_close <= lookback_close" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_contains_is_ready():
+    ir = _make_momentum_ir()
+    assert "IsReady" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_uses_set_holdings():
+    ir = _make_momentum_ir(max_position_pct=0.8)
+    assert "self.set_holdings(symbol, 0.8)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_uses_liquidate():
+    ir = _make_momentum_ir()
+    assert "self.liquidate(symbol)" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_has_no_todo_stub():
+    ir = _make_momentum_ir()
+    assert "TODO" not in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_references_window_index_zero():
+    ir = _make_momentum_ir()
+    assert "return_252_window[0]" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_references_window_lookback_index():
+    ir = _make_momentum_ir(signals=[SignalIR("return_252", 252, "252-day return")])
+    assert "return_252_window[252]" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_is_valid_python():
+    ir = _make_momentum_ir()
+    ast.parse(_build_lean_code(ir, "TestAlgorithm"))
+
+
+def test_momentum_code_entry_condition_as_comment():
+    ir = _make_momentum_ir(entry_conditions=["Enter when 252-day return is positive"])
+    assert "# Enter when 252-day return is positive" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_code_exit_condition_as_comment():
+    ir = _make_momentum_ir(exit_conditions=["Exit when 252-day return is non-positive"])
+    assert "# Exit when 252-day return is non-positive" in _build_lean_code(ir, "TestAlgorithm")
+
+
+def test_momentum_signal_name_generates_named_window():
+    ir = _make_momentum_ir(signals=[SignalIR("momentum_252", 252, "252-day momentum")])
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "momentum_252_window" in code
+    assert "RollingWindow[float](253)" in code
+
+
+def test_momentum_code_short_lookback_window():
+    ir = _make_momentum_ir(signals=[SignalIR("return_20", 20, "20-day return")])
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "RollingWindow[float](21)" in code
+    assert "return_20_window[20]" in code
+
+
+# --- Crossover and regime unchanged ---
+
+
+def test_crossover_unchanged_after_momentum_phase():
+    ir = _make_ir()
+    code = _build_lean_code(ir, "TestAlgorithm")
+    assert "fast > slow" in code
+    assert "fast < slow" in code
+
+
+def test_regime_filter_unchanged_after_momentum_phase():
+    ir = _make_regime_ir()
+    code = _build_lean_code(ir, "SpyRegimeV1Algorithm")
+    assert "price > sma_value" in code
+    assert "price < sma_value" in code
+
+
+# --- Warnings ---
+
+
+def test_momentum_spec_no_sma_warning():
+    """Valid momentum spec does not warn about missing SMA signals."""
+    ir = _make_momentum_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert not any("sma" in w.lower() for w in gc.warnings)
+
+
+def test_non_momentum_non_sma_still_warns():
+    ir = _make_ir(signals=[SignalIR("rsi_14", 14, "RSI-14")])
+    gc = LeanProjectGenerator().generate(ir)
+    assert len(gc.warnings) > 0
+
+
+# --- Metadata ---
+
+
+def test_momentum_metadata_has_momentum_logic_true():
+    ir = _make_momentum_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_momentum_logic"] is True
+
+
+def test_momentum_metadata_has_momentum_signal_count_one():
+    ir = _make_momentum_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["momentum_signal_count"] == 1
+
+
+def test_crossover_metadata_has_momentum_logic_false():
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_momentum_logic"] is False
+
+
+def test_crossover_metadata_momentum_signal_count_zero():
+    ir = _make_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["momentum_signal_count"] == 0
+
+
+def test_regime_metadata_has_momentum_logic_false():
+    ir = _make_regime_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_momentum_logic"] is False
+
+
+def test_momentum_metadata_has_regime_filter_logic_false():
+    ir = _make_momentum_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_regime_filter_logic"] is False
+
+
+def test_momentum_metadata_has_crossover_logic_false():
+    ir = _make_momentum_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    assert gc.metadata["has_crossover_logic"] is False
+
+
+def test_momentum_generated_code_is_valid_python_via_generator():
+    ir = _make_momentum_ir()
+    gc = LeanProjectGenerator().generate(ir)
+    ast.parse(gc.code)

@@ -53,6 +53,42 @@ def _detect_sma_signals(signals: list[SignalIR]) -> list[SignalIR]:
     return [s for s in signals if re.match(r"^sma_\d+$", s.name)]
 
 
+# Matches return_<integer> and momentum_<integer> signal names (e.g. return_252).
+_MOMENTUM_SIGNAL_RE: re.Pattern[str] = re.compile(r"^(return|momentum)_(\d+)$")
+
+
+def _detect_momentum_signals(signals: list[SignalIR]) -> list[SignalIR]:
+    """Return signals whose names match return_<integer> or momentum_<integer>."""
+    return [s for s in signals if _MOMENTUM_SIGNAL_RE.match(s.name)]
+
+
+# Keywords confirming positive-return / above-lookback entry intent.
+_MOMENTUM_ENTRY_KEYWORDS: frozenset[str] = frozenset(
+    {"positive", "above", "exceeds", "greater"}
+)
+# Keywords confirming negative/zero-return / at-or-below-lookback exit intent.
+_MOMENTUM_EXIT_KEYWORDS: frozenset[str] = frozenset(
+    {"negative", "below", "non-positive", "zero", "equal"}
+)
+
+
+def _is_momentum_lookback_lean(
+    entry_conditions: list[str], exit_conditions: list[str]
+) -> bool:
+    """True when entry/exit conditions express positive/negative return-lookback intent.
+
+    Entry must mention 'positive', 'above', 'exceeds', or 'greater'.
+    Exit must mention 'negative', 'below', 'non-positive', 'zero', or 'equal'.
+    Paired with a return_<n>/momentum_<n> signal, this confirms the spec is
+    a price-vs-N-bar-ago-close strategy.
+    """
+    entry_lower = " ".join(entry_conditions).lower()
+    exit_lower = " ".join(exit_conditions).lower()
+    return any(kw in entry_lower for kw in _MOMENTUM_ENTRY_KEYWORDS) and any(
+        kw in exit_lower for kw in _MOMENTUM_EXIT_KEYWORDS
+    )
+
+
 # Keywords indicating that the entry/exit rules compare *price* to an SMA value
 # (regime filter intent), not one SMA to another (crossover intent).
 _REGIME_PRICE_KEYWORDS: frozenset[str] = frozenset({"price", "close"})
@@ -114,7 +150,10 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
       add_equity / set_benchmark / set_holdings / liquidate / self.portfolio
     """
     sma_sigs = _detect_sma_signals(ir.signals)
-    other_sigs = [s for s in ir.signals if s not in sma_sigs]
+    momentum_sigs = _detect_momentum_signals(ir.signals)
+    other_sigs = [
+        s for s in ir.signals if s not in sma_sigs and s not in momentum_sigs
+    ]
     resolution = _resolution_from_frequency(ir.frequency)
     stop_disp = _stop_display(ir.risk_management.stop_loss_pct)
     single_sym = len(ir.symbols) == 1
@@ -214,13 +253,25 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
                     for sym in ir.symbols
                 )
                 L.append(f"        self.{sig.name} = " + "{" + entries + "}")
+    elif momentum_sigs:
+        L.append("        # Return/momentum lookback windows")
+        for sig in momentum_sigs:
+            L.append(f"        # {sig.name}: {sig.description}")
+            L.append(
+                f"        # Window holds {sig.lookback + 1} daily closes "
+                f"(current + {sig.lookback} past bars)"
+            )
+            L.append(
+                f"        self.{sig.name}_window = "
+                f"RollingWindow[float]({sig.lookback + 1})"
+            )
     else:
-        L.append("        # No recognized SMA signals found in this spec")
+        L.append("        # No recognized SMA or return/momentum signals found in this spec")
         L.append("        # TODO: Define indicators for your signal types")
 
     if other_sigs:
         L.append("")
-        L.append("        # Non-SMA signals (stubs — implement manually)")
+        L.append("        # Unsupported signals (stubs — implement manually)")
         for sig in other_sigs:
             L.append(
                 f"        # TODO: {sig.name} (lookback={sig.lookback}): {sig.description}"
@@ -257,8 +308,14 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
             L.append(
                 f"        # TODO: Implement entry/exit using self.{sig.name}.Current.Value"
             )
+    elif (
+        momentum_sigs
+        and single_sym
+        and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions)
+    ):
+        _lean_ondata_single_momentum(L, momentum_sigs[0], ir)
     else:
-        L.append("        # No SMA signals — cannot generate entry/exit logic")
+        L.append("        # No SMA or return/momentum signals — cannot generate entry/exit logic")
         L.append("        # TODO: Implement on_data logic for this strategy")
         L.append("        pass")
 
@@ -341,6 +398,50 @@ def _lean_ondata_single_regime(
     L.append(f"            self.set_holdings(symbol, {max_pct})")
     L.append("")
     L.append("        elif is_invested and price < sma_value:")
+    for cond in ir.exit_conditions:
+        L.append(f"            # {cond}")
+    L.append("            self.liquidate(symbol)")
+
+
+def _lean_ondata_single_momentum(
+    L: list[str],
+    sig: SignalIR,
+    ir: StrategyIR,
+) -> None:
+    """Append single-symbol return/momentum lookback on_data body to L (in-place).
+
+    Generated logic:
+      - Add today's close to the rolling window on every bar
+      - Wait until the window has enough history (IsReady)
+      - Enter long when current close > close N bars ago  (positive return)
+      - Liquidate when current close <= close N bars ago  (non-positive return)
+
+    Window index 0 = today's close; index sig.lookback = close N bars ago.
+    Window size = sig.lookback + 1 to hold current + N past closes.
+    """
+    primary = ir.symbols[0]
+    max_pct = ir.max_position_pct
+    window_attr = f"{sig.name}_window"
+
+    L.append(f'        symbol = "{primary}"')
+    L.append("        if symbol not in data:")
+    L.append("            return")
+    L.append("")
+    L.append(f"        self.{window_attr}.Add(data[symbol].Close)")
+    L.append("")
+    L.append(f"        if not self.{window_attr}.IsReady:")
+    L.append("            return")
+    L.append("")
+    L.append(f"        current_close = self.{window_attr}[0]")
+    L.append(f"        lookback_close = self.{window_attr}[{sig.lookback}]")
+    L.append("        is_invested = self.portfolio[symbol].Invested")
+    L.append("")
+    L.append("        if not is_invested and current_close > lookback_close:")
+    for cond in ir.entry_conditions:
+        L.append(f"            # {cond}")
+    L.append(f"            self.set_holdings(symbol, {max_pct})")
+    L.append("")
+    L.append("        elif is_invested and current_close <= lookback_close:")
     for cond in ir.exit_conditions:
         L.append(f"            # {cond}")
     L.append("            self.liquidate(symbol)")
@@ -434,10 +535,17 @@ class LeanProjectGenerator(BaseGenerator):
         config = _build_config_json(ir, algorithm_name)
 
         sma_sigs = _detect_sma_signals(ir.signals)
+        momentum_sigs = _detect_momentum_signals(ir.signals)
         is_regime = (
             len(sma_sigs) == 1
             and len(ir.symbols) == 1
             and _is_price_vs_sma_regime(ir.entry_conditions, ir.exit_conditions)
+        )
+        is_momentum = (
+            not sma_sigs
+            and bool(momentum_sigs)
+            and len(ir.symbols) == 1
+            and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions)
         )
 
         return GeneratedCode(
@@ -451,8 +559,10 @@ class LeanProjectGenerator(BaseGenerator):
                 "algorithm_name": algorithm_name,
                 "symbols": ir.symbols,
                 "sma_signal_count": len(sma_sigs),
+                "momentum_signal_count": len(momentum_sigs),
                 "has_crossover_logic": len(sma_sigs) >= 2,
                 "has_regime_filter_logic": is_regime,
+                "has_momentum_logic": is_momentum,
                 "config_json": config,
             },
         )
@@ -460,15 +570,23 @@ class LeanProjectGenerator(BaseGenerator):
     @staticmethod
     def _collect_warnings(ir: StrategyIR) -> list[str]:
         sma_sigs = _detect_sma_signals(ir.signals)
+        momentum_sigs = _detect_momentum_signals(ir.signals)
         warns: list[str] = []
 
         if not ir.signals:
             warns.append("No signals defined; on_data will contain only TODO stubs")
         elif not sma_sigs:
-            warns.append(
-                "No sma_<n> signals found; crossover logic not generated — "
-                "implement on_data manually"
+            single_sym = len(ir.symbols) == 1
+            is_momentum = (
+                bool(momentum_sigs)
+                and single_sym
+                and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions)
             )
+            if not is_momentum:
+                warns.append(
+                    "No sma_<n> signals found; crossover logic not generated — "
+                    "implement on_data manually"
+                )
         elif len(sma_sigs) == 1:
             single_sym = len(ir.symbols) == 1
             is_regime = single_sym and _is_price_vs_sma_regime(

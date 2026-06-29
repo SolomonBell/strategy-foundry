@@ -978,3 +978,222 @@ def test_regime_filter_lean_runner_passes_to_engine(monkeypatch):
         runner.run(spec)
 
     assert lean_engine_called, "LeanBacktestEngine MUST be reached for regime filter spec"
+
+
+# ---------------------------------------------------------------------------
+# Phase 10F: Return/momentum lookback executability
+# ---------------------------------------------------------------------------
+
+
+def _make_momentum_spec(**overrides) -> StrategySpec:
+    """Return a single-symbol, single-return-lookback momentum spec."""
+    defaults = dict(
+        hypothesis_id="hyp-momentum-exec-001",
+        name="spy-momentum-lookback-v1",
+        description="Return/momentum lookback strategy.",
+        universe=["SPY"],
+        in_sample_start=date(2015, 1, 5),
+        in_sample_end=date(2021, 12, 31),
+        out_of_sample_start=date(2022, 1, 3),
+        out_of_sample_end=date(2024, 12, 31),
+        entry_rules=(
+            "Enter long when the 252-day return is positive "
+            "(current close above close 252 bars ago)."
+        ),
+        exit_rules=(
+            "Exit when the 252-day return is non-positive "
+            "(current close at or below close 252 bars ago)."
+        ),
+        position_sizing="100% of portfolio when in position.",
+        max_position_pct=1.0,
+        benchmark="SPY",
+        stop_loss_pct=None,
+        data_frequency=DataFrequency.DAILY,
+        rebalance_frequency="event-driven",
+        signals=[
+            SignalDefinition(name="return_252", description="252-day return lookback", lookback=252),
+        ],
+    )
+    defaults.update(overrides)
+    return StrategySpec(**defaults)
+
+
+def test_return_252_with_matching_rules_is_executable():
+    spec = _make_momentum_spec()
+    result = _validator().validate(spec)
+    assert result.executable is True
+
+
+def test_return_252_with_matching_rules_has_no_errors():
+    spec = _make_momentum_spec()
+    result = _validator().validate(spec)
+    assert result.errors == []
+
+
+def test_return_252_in_supported_features():
+    spec = _make_momentum_spec()
+    result = _validator().validate(spec)
+    assert any("return_252" in f for f in result.supported_features)
+
+
+def test_return_252_supported_feature_mentions_lookback():
+    spec = _make_momentum_spec()
+    result = _validator().validate(spec)
+    features_text = " ".join(result.supported_features)
+    assert "252" in features_text
+
+
+def test_momentum_252_signal_is_executable():
+    spec = _make_momentum_spec(signals=[
+        SignalDefinition(name="momentum_252", description="252-day momentum", lookback=252),
+    ])
+    result = _validator().validate(spec)
+    assert result.executable is True
+
+
+def test_momentum_252_in_supported_features():
+    spec = _make_momentum_spec(signals=[
+        SignalDefinition(name="momentum_252", description="252-day momentum", lookback=252),
+    ])
+    result = _validator().validate(spec)
+    assert any("momentum_252" in f for f in result.supported_features)
+
+
+def test_return_126_with_matching_rules_is_executable():
+    spec = _make_momentum_spec(
+        signals=[SignalDefinition(name="return_126", description="126-day return", lookback=126)],
+        entry_rules="Enter when the 126-day return is positive.",
+        exit_rules="Exit when the 126-day return is negative or zero.",
+    )
+    result = _validator().validate(spec)
+    assert result.executable is True
+
+
+def test_momentum_12m_still_not_executable():
+    """momentum_12m has non-integer suffix — still unsupported after Phase 10F."""
+    spec = _make_momentum_spec(signals=[
+        SignalDefinition(name="momentum_12m", description="12-month momentum", lookback=252),
+    ])
+    result = _validator().validate(spec)
+    assert result.executable is False
+
+
+def test_momentum_12m_error_mentions_signal_name():
+    spec = _make_momentum_spec(signals=[
+        SignalDefinition(name="momentum_12m", description="12-month momentum", lookback=252),
+    ])
+    result = _validator().validate(spec)
+    assert any("momentum_12m" in e for e in result.errors)
+
+
+def test_momentum_12m_in_unsupported_features():
+    spec = _make_momentum_spec(signals=[
+        SignalDefinition(name="momentum_12m", description="12-month momentum", lookback=252),
+    ])
+    result = _validator().validate(spec)
+    assert any("momentum_12m" in f for f in result.unsupported_features)
+
+
+def test_return_252_with_wrong_rules_not_executable():
+    spec = _make_momentum_spec(
+        entry_rules="Buy based on quantitative model output.",
+        exit_rules="Sell based on quantitative model output.",
+    )
+    result = _validator().validate(spec)
+    assert result.executable is False
+
+
+def test_return_252_with_wrong_rules_error_mentions_signal():
+    spec = _make_momentum_spec(
+        entry_rules="Buy based on quantitative model output.",
+        exit_rules="Sell based on quantitative model output.",
+    )
+    result = _validator().validate(spec)
+    assert any("return_252" in e for e in result.errors)
+
+
+def test_return_252_with_wrong_rules_error_mentions_direction_keywords():
+    spec = _make_momentum_spec(
+        entry_rules="Buy based on quantitative model output.",
+        exit_rules="Sell based on quantitative model output.",
+    )
+    result = _validator().validate(spec)
+    error_text = " ".join(result.errors).lower()
+    assert "positive" in error_text or "above" in error_text or "exceeds" in error_text
+
+
+def test_return_252_plus_sma_200_mixed_not_executable():
+    """Mixed SMA and momentum signals are not supported in a single spec."""
+    spec = _make_momentum_spec(signals=[
+        SignalDefinition(name="return_252", description="252-day return", lookback=252),
+        SignalDefinition(name="sma_200", description="200-day SMA", lookback=200),
+    ])
+    result = _validator().validate(spec)
+    assert result.executable is False
+
+
+def test_return_252_plus_sma_200_mixed_has_error_about_mixing():
+    spec = _make_momentum_spec(signals=[
+        SignalDefinition(name="return_252", description="252-day return", lookback=252),
+        SignalDefinition(name="sma_200", description="200-day SMA", lookback=200),
+    ])
+    result = _validator().validate(spec)
+    assert any("mixed" in e.lower() or "not supported" in e.lower() for e in result.errors)
+
+
+def test_return_252_plus_sma_200_mixed_in_unsupported():
+    spec = _make_momentum_spec(signals=[
+        SignalDefinition(name="return_252", description="252-day return", lookback=252),
+        SignalDefinition(name="sma_200", description="200-day SMA", lookback=200),
+    ])
+    result = _validator().validate(spec)
+    assert any("return_252" in f for f in result.unsupported_features)
+
+
+def test_momentum_lean_runner_passes_to_engine(monkeypatch):
+    """Momentum lookback spec passes executability and reaches LEAN engine."""
+    from src.backtesting.lean_runner import LeanBacktestRunner
+
+    runner = LeanBacktestRunner(workspace_dir=__import__("pathlib").Path("/tmp/test-momentum"))
+    lean_engine_called = []
+
+    class _FakeEngine:
+        def __init__(self, *a, **kw):
+            lean_engine_called.append(True)
+
+        def prepare(self, *a, **kw):
+            pass
+
+        def run(self):
+            raise RuntimeError("no docker in tests")
+
+        def collect_results(self):
+            pass
+
+        def cleanup(self):
+            pass
+
+    monkeypatch.setattr("src.backtesting.lean_engine.LeanBacktestEngine", _FakeEngine)
+
+    spec = _make_momentum_spec()
+    import pytest as _pytest
+    with _pytest.raises(RuntimeError, match="no docker in tests"):
+        runner.run(spec)
+
+    assert lean_engine_called, "LeanBacktestEngine MUST be reached for momentum spec"
+
+
+def test_sma_crossover_unchanged_after_momentum_phase():
+    """SMA crossover still works correctly after Phase 10F changes."""
+    spec = _make_spec()
+    result = _validator().validate(spec)
+    assert result.executable is True
+    assert any("crossover" in f.lower() for f in result.supported_features)
+
+
+def test_regime_filter_unchanged_after_momentum_phase():
+    """Price-vs-SMA regime filter still works correctly after Phase 10F changes."""
+    spec = _make_regime_spec()
+    result = _validator().validate(spec)
+    assert result.executable is True
+    assert any("regime" in f.lower() for f in result.supported_features)
