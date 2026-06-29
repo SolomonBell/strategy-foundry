@@ -1,11 +1,15 @@
 """Research pipeline orchestration for Strategy Foundry."""
 
+from src.research_pipeline.research_pipeline_run import ResearchPipelineRun
 from src.research_pipeline.research_pipeline_service import (
     ResearchPipelineResult,
     ResearchPipelineService,
 )
+from src.research_pipeline.research_pipeline_store import ResearchPipelineStore
 
 __all__ = [
     "ResearchPipelineResult",
+    "ResearchPipelineRun",
     "ResearchPipelineService",
+    "ResearchPipelineStore",
 ]
