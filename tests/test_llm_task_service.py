@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 
 import pytest
@@ -300,6 +301,138 @@ def test_missing_fields_error_mentions_context(hypothesis_input):
     svc = LLMTaskService(provider=_FixedProvider("{}"))
     with pytest.raises(ValueError, match="hypothesis_generation"):
         svc.generate_hypothesis(hypothesis_input)
+
+
+# ---------------------------------------------------------------------------
+# _parse_json — raw JSON
+# ---------------------------------------------------------------------------
+
+
+def test_parse_json_raw_object():
+    data = LLMTaskService._parse_json('{"key": "value"}', "ctx")
+    assert data == {"key": "value"}
+
+
+def test_parse_json_leading_whitespace():
+    data = LLMTaskService._parse_json('   {"key": "value"}', "ctx")
+    assert data["key"] == "value"
+
+
+def test_parse_json_trailing_whitespace():
+    data = LLMTaskService._parse_json('{"key": "value"}   \n', "ctx")
+    assert data["key"] == "value"
+
+
+def test_parse_json_surrounding_whitespace():
+    data = LLMTaskService._parse_json('\n  {"key": "value"}  \n', "ctx")
+    assert data["key"] == "value"
+
+
+def test_parse_json_multiline_raw():
+    raw = '{\n  "key": "value"\n}'
+    data = LLMTaskService._parse_json(raw, "ctx")
+    assert data["key"] == "value"
+
+
+# ---------------------------------------------------------------------------
+# _parse_json — fenced ```json ... ```
+# ---------------------------------------------------------------------------
+
+
+def test_parse_json_fenced_json_tag():
+    fenced = '```json\n{"key": "value"}\n```'
+    data = LLMTaskService._parse_json(fenced, "ctx")
+    assert data["key"] == "value"
+
+
+def test_parse_json_fenced_json_tag_with_outer_whitespace():
+    fenced = '  ```json\n{"key": "value"}\n```  '
+    data = LLMTaskService._parse_json(fenced, "ctx")
+    assert data["key"] == "value"
+
+
+def test_parse_json_fenced_json_multiline():
+    fenced = '```json\n{\n  "key": "value",\n  "num": 42\n}\n```'
+    data = LLMTaskService._parse_json(fenced, "ctx")
+    assert data["key"] == "value"
+    assert data["num"] == 42
+
+
+def test_parse_json_fenced_json_inner_whitespace_preserved():
+    fenced = '```json\n  {"key": "value"}  \n```'
+    data = LLMTaskService._parse_json(fenced, "ctx")
+    assert data["key"] == "value"
+
+
+# ---------------------------------------------------------------------------
+# _parse_json — unfenced ``` ... ``` (no language tag)
+# ---------------------------------------------------------------------------
+
+
+def test_parse_json_fenced_no_lang_tag():
+    fenced = '```\n{"key": "value"}\n```'
+    data = LLMTaskService._parse_json(fenced, "ctx")
+    assert data["key"] == "value"
+
+
+def test_parse_json_fenced_no_lang_multiline():
+    fenced = '```\n{\n  "key": "value"\n}\n```'
+    data = LLMTaskService._parse_json(fenced, "ctx")
+    assert data["key"] == "value"
+
+
+def test_parse_json_fenced_no_lang_with_outer_whitespace():
+    fenced = '\n```\n{"key": "value"}\n```\n'
+    data = LLMTaskService._parse_json(fenced, "ctx")
+    assert data["key"] == "value"
+
+
+# ---------------------------------------------------------------------------
+# _parse_json — malformed content: error includes snippet and context
+# ---------------------------------------------------------------------------
+
+
+def test_parse_json_malformed_raises_value_error():
+    with pytest.raises(ValueError):
+        LLMTaskService._parse_json("not json at all", "ctx")
+
+
+def test_parse_json_malformed_error_contains_context():
+    with pytest.raises(ValueError, match="my_context"):
+        LLMTaskService._parse_json("not json", "my_context")
+
+
+def test_parse_json_malformed_error_contains_invalid_json_phrase():
+    with pytest.raises(ValueError, match="invalid JSON"):
+        LLMTaskService._parse_json("not json", "ctx")
+
+
+def test_parse_json_malformed_error_contains_content_snippet():
+    bad = "totally broken content here"
+    with pytest.raises(ValueError) as exc_info:
+        LLMTaskService._parse_json(bad, "ctx")
+    assert "totally broken" in str(exc_info.value)
+
+
+def test_parse_json_malformed_snippet_truncated_at_300_chars():
+    long_bad = "x" * 500
+    with pytest.raises(ValueError) as exc_info:
+        LLMTaskService._parse_json(long_bad, "ctx")
+    msg = str(exc_info.value)
+    assert "x" * 301 not in msg
+    assert "x" in msg
+
+
+def test_parse_json_malformed_chains_json_decode_error():
+    with pytest.raises(ValueError) as exc_info:
+        LLMTaskService._parse_json("{bad json}", "ctx")
+    assert isinstance(exc_info.value.__cause__, json.JSONDecodeError)
+
+
+def test_parse_json_fenced_malformed_content_raises():
+    fenced = '```json\nnot valid json\n```'
+    with pytest.raises(ValueError, match="invalid JSON"):
+        LLMTaskService._parse_json(fenced, "ctx")
 
 
 # ---------------------------------------------------------------------------

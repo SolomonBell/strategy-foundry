@@ -38,7 +38,10 @@ _HYPOTHESIS_SYSTEM = (
     '  "expected_edge": "<description of the anticipated alpha source>",\n'
     '  "risks": ["<risk or failure condition>", ...]\n'
     "}\n\n"
-    "Return only the JSON object. Do not include markdown, explanations, or preamble."
+    "IMPORTANT: Return ONLY the raw JSON object above. "
+    "Do not wrap it in markdown code fences (``` or ```json). "
+    "Do not include any text, explanation, or prose before or after the JSON. "
+    "The first character of your response must be '{' and the last must be '}'."
 )
 
 _STRATEGY_GENERATION_SYSTEM = (
@@ -50,7 +53,10 @@ _STRATEGY_GENERATION_SYSTEM = (
     '  "assumptions": ["<assumption made during generation>", ...],\n'
     '  "risks": ["<known risk or gap in the specification>", ...]\n'
     "}\n\n"
-    "Return only the JSON object. Do not include markdown, explanations, or preamble."
+    "IMPORTANT: Return ONLY the raw JSON object above. "
+    "Do not wrap it in markdown code fences (``` or ```json). "
+    "Do not include any text, explanation, or prose before or after the JSON. "
+    "The first character of your response must be '{' and the last must be '}'."
 )
 
 _RESULT_CRITIQUE_SYSTEM = (
@@ -62,7 +68,10 @@ _RESULT_CRITIQUE_SYSTEM = (
     '  "failure_modes": ["<identified failure mode or design flaw>", ...],\n'
     '  "suggested_research_directions": ["<follow-up research direction>", ...]\n'
     "}\n\n"
-    "Return only the JSON object. Do not include markdown, explanations, or preamble."
+    "IMPORTANT: Return ONLY the raw JSON object above. "
+    "Do not wrap it in markdown code fences (``` or ```json). "
+    "Do not include any text, explanation, or prose before or after the JSON. "
+    "The first character of your response must be '{' and the last must be '}'."
 )
 
 

@@ -16,6 +16,7 @@ No vendor SDK, no API keys, no network calls.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from src.llm.contracts import (
@@ -28,6 +29,9 @@ from src.llm.contracts import (
 )
 from src.llm.prompt_builder import LLMPromptBuilder
 from src.llm.provider import LLMProvider
+
+# Matches ```json ... ``` or ``` ... ``` fences that some providers wrap output in.
+_FENCE_RE = re.compile(r"\A```(?:json)?[ \t]*\n(.*?)\n?[ \t]*```\Z", re.DOTALL)
 
 
 class LLMTaskService:
@@ -122,11 +126,17 @@ class LLMTaskService:
 
     @staticmethod
     def _parse_json(content: str, context: str) -> dict[str, Any]:
+        stripped = content.strip()
+        m = _FENCE_RE.match(stripped)
+        if m:
+            stripped = m.group(1).strip()
         try:
-            data = json.loads(content)
+            data = json.loads(stripped)
         except json.JSONDecodeError as exc:
+            snippet = content[:300]
             raise ValueError(
-                f"Provider returned invalid JSON for '{context}': {exc}"
+                f"Provider returned invalid JSON for '{context}': {exc}\n"
+                f"Content (first 300 chars): {snippet!r}"
             ) from exc
         if not isinstance(data, dict):
             raise ValueError(
