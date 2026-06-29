@@ -45,7 +45,25 @@ class LeanBacktestRunner(BacktestRunner):
         self._timeout = timeout
 
     def run(self, spec: "StrategySpec") -> BacktestExecutionResult:
-        """Compile *spec* and run it via LeanBacktestEngine."""
+        """Compile *spec* and run it via LeanBacktestEngine.
+
+        Runs a static executability check before invoking LEAN so that
+        strategies whose signals are not supported by the current generator
+        fail fast without consuming Docker resources.
+        """
+        from src.backtesting.results import BacktestStatus
+        from src.strategy.executability_validator import StrategyExecutabilityValidator
+
+        ev = StrategyExecutabilityValidator().validate(spec)
+        if not ev.executable:
+            return BacktestExecutionResult(
+                engine_name="lean",
+                strategy_name=spec.name,
+                status=BacktestStatus.FAILED,
+                errors=[f"Executability: {e}" for e in ev.errors],
+                warnings=ev.warnings,
+            )
+
         from src.backtesting.lean_engine import LeanBacktestEngine
         from src.compiler.compiler import StrategyCompiler
         from src.generators.lean import LeanProjectGenerator

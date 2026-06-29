@@ -2345,6 +2345,18 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
         spec_out_path.write_text(json.dumps(result.strategy_spec.to_dict(), indent=2))
         print(f"Spec saved: {spec_out_path}")
 
+    # Surface backtest execution failure (e.g. executability pre-flight).
+    # This is separate from research validity so that a good spec that cannot
+    # be translated to executable LEAN code exits non-zero with a clear message.
+    if result.valid and result.experiment_result is not None:
+        from src.backtesting.results import BacktestStatus
+        bt = result.experiment_result.backtest_result
+        if bt.status == BacktestStatus.FAILED and bt.errors:
+            print("Backtest failed:", file=sys.stderr)
+            for err in bt.errors:
+                print(f"  • {err}", file=sys.stderr)
+            return 1
+
     return 0 if result.valid else 1
 
 
