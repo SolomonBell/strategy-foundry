@@ -18,6 +18,7 @@ from src.llm.contracts import (
 from src.llm.mock_provider import MockLLMProvider
 from src.llm.prompt_builder import LLMPromptBuilder
 from src.llm.provider import LLMMessage, LLMProvider, LLMRequest, LLMResponse
+from src.research_candidate.model import ResearchCandidate
 
 
 # ---------------------------------------------------------------------------
@@ -58,6 +59,13 @@ def critique_request(builder) -> LLMRequest:
             scoring_summary={"score": 55.0, "passed": True},
             analysis_summary={"overall_assessment": "neutral"},
         )
+    )
+
+
+@pytest.fixture
+def rc_request(builder) -> LLMRequest:
+    return builder.build_research_candidate_generation_request(
+        StrategyGenerationInput(hypothesis="momentum predicts returns")
     )
 
 
@@ -350,3 +358,113 @@ def test_no_network_call(provider, hypothesis_request):
         assert isinstance(resp, LLMResponse)
     finally:
         socket.socket = original_socket
+
+
+# ---------------------------------------------------------------------------
+# research_candidate_generation
+# ---------------------------------------------------------------------------
+
+
+def test_rc_complete_returns_llm_response(provider, rc_request):
+    assert isinstance(provider.complete(rc_request), LLMResponse)
+
+
+def test_rc_response_content_is_valid_json(provider, rc_request):
+    resp = provider.complete(rc_request)
+    assert isinstance(json.loads(resp.content), dict)
+
+
+def test_rc_response_content_parses_as_research_candidate(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    assert isinstance(candidate, ResearchCandidate)
+    assert candidate.name == "mock-momentum-252-v1"
+
+
+def test_rc_response_has_single_momentum_factor(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    assert len(candidate.alpha_model.factors) == 1
+    assert candidate.alpha_model.factors[0].factor_type.value == "momentum"
+
+
+def test_rc_response_execution_frequency_is_daily(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    assert candidate.execution_model.frequency.value == "daily"
+
+
+def test_rc_response_no_margin_no_shorting(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    assert candidate.risk_model.allow_margin is False
+    assert candidate.risk_model.allow_shorting is False
+
+
+def test_rc_response_model(provider, rc_request):
+    assert provider.complete(rc_request).model == "mock-llm"
+
+
+def test_rc_response_metadata_prompt_type(provider, rc_request):
+    resp = provider.complete(rc_request)
+    assert resp.metadata["prompt_type"] == "research_candidate_generation"
+
+
+def test_rc_response_metadata_deterministic_flag(provider, rc_request):
+    assert provider.complete(rc_request).metadata["deterministic"] is True
+
+
+def test_rc_response_is_deterministic(provider, rc_request):
+    r1 = provider.complete(rc_request)
+    r2 = provider.complete(rc_request)
+    assert r1.content == r2.content
+
+
+def test_rc_usage_total_equals_sum(provider, rc_request):
+    resp = provider.complete(rc_request)
+    assert resp.usage["total_chars"] == resp.usage["input_chars"] + resp.usage["output_chars"]
+
+
+# ---------------------------------------------------------------------------
+# End-to-end: LLMTaskService + AIResearchCandidateGenerationService
+# ---------------------------------------------------------------------------
+
+
+def test_task_service_generate_research_candidate_with_mock():
+    from src.llm.task_service import LLMTaskService
+    from src.llm.contracts import StrategyGenerationInput
+
+    provider = MockLLMProvider()
+    svc = LLMTaskService(provider=provider)
+    inp = StrategyGenerationInput(hypothesis="momentum predicts returns", universe=["SPY"])
+    candidate = svc.generate_research_candidate(inp)
+    assert isinstance(candidate, ResearchCandidate)
+    assert candidate.name == "mock-momentum-252-v1"
+
+
+def test_ai_research_candidate_service_succeeds_with_mock():
+    from src.llm.task_service import LLMTaskService
+    from src.llm.ai_research_candidate_service import AIResearchCandidateGenerationService
+    from src.llm.contracts import StrategyGenerationInput
+
+    provider = MockLLMProvider()
+    task_svc = LLMTaskService(provider=provider)
+    svc = AIResearchCandidateGenerationService(task_service=task_svc)
+    inp = StrategyGenerationInput(hypothesis="momentum predicts returns", universe=["SPY"])
+    result = svc.generate_research_candidate(inp)
+    assert result.valid, result.errors
+    assert result.candidate is not None
+    assert result.candidate.name == "mock-momentum-252-v1"
+
+
+def test_ai_research_candidate_service_produces_strategy_spec_with_mock():
+    from src.llm.task_service import LLMTaskService
+    from src.llm.ai_research_candidate_service import AIResearchCandidateGenerationService
+    from src.llm.contracts import StrategyGenerationInput
+
+    provider = MockLLMProvider()
+    task_svc = LLMTaskService(provider=provider)
+    svc = AIResearchCandidateGenerationService(task_service=task_svc)
+    inp = StrategyGenerationInput(hypothesis="momentum predicts returns", universe=["SPY"])
+    result = svc.generate_research_candidate(inp)
+    assert result.strategy_spec is not None
