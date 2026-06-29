@@ -9,6 +9,10 @@ Flow:
     list[AIExperimentRunResult]
         ↓ extract score, classify valid/invalid
     AIBatchRunResult (best_item = highest-scoring valid item)
+
+Diversity:
+    Each run after the first receives diversity instructions in prior_failures so the
+    LLM is told to avoid repeating strategy names and hypotheses it already generated.
 """
 
 from __future__ import annotations
@@ -19,12 +23,69 @@ from typing import Any
 from src.llm.ai_experiment_runner import AIExperimentRunResult, AIExperimentRunner
 from src.research.document import ResearchCorpus
 
+_DIVERSITY_INSTRUCTION = (
+    "Generate a meaningfully different entry/exit logic, signal set, or parameterization."
+)
+
 
 def _extract_score(result: AIExperimentRunResult) -> float | None:
     """Return the aggregate score from a valid run, or None for invalid runs."""
     if not result.valid or result.experiment_result is None:
         return None
     return result.experiment_result.improvement_cycle_result.scoring_result.score
+
+
+@dataclass
+class _DiversityContext:
+    """Accumulated strategy names and hypotheses seen across batch runs."""
+
+    strategy_names: list[str] = field(default_factory=list)
+    hypotheses: list[str] = field(default_factory=list)
+
+
+def _update_diversity_context(item: "AIBatchRunItem", ctx: _DiversityContext) -> None:
+    """Add strategy name and/or hypothesis from *item* to the diversity context.
+
+    Exception items (item.result is None) are skipped entirely.
+    Invalid items with a non-empty hypothesis contribute the hypothesis but not a
+    strategy name (since they have no validated StrategySpec).
+    Duplicates are ignored so the context list stays compact.
+    """
+    if item.result is None:
+        return
+    # Hypothesis — present for valid runs and invalid runs that reached hypothesis stage.
+    try:
+        hyp = item.result.research_result.hypothesis_result.hypothesis_output.hypothesis
+        hyp = hyp.strip() if hyp else ""
+        if hyp and hyp not in ctx.hypotheses:
+            ctx.hypotheses.append(hyp)
+    except AttributeError:
+        pass
+    # Strategy name — only present when a StrategySpec was validated.
+    if item.result.strategy_spec is not None:
+        name = item.result.strategy_spec.name.strip()
+        if name and name not in ctx.strategy_names:
+            ctx.strategy_names.append(name)
+
+
+def _build_diversity_prior_failures(
+    user_prior_failures: list[str] | None,
+    ctx: _DiversityContext,
+) -> list[str]:
+    """Return a prior_failures list augmented with diversity instructions from *ctx*.
+
+    User-provided prior failures are always placed first.  Diversity instructions
+    follow: one entry per known strategy name, one per known hypothesis, then a
+    single generic instruction when at least one name or hypothesis is present.
+    """
+    result = list(user_prior_failures or [])
+    for name in ctx.strategy_names:
+        result.append(f"Avoid repeating strategy name: {name}")
+    for hyp in ctx.hypotheses:
+        result.append(f"Avoid repeating hypothesis: {hyp}")
+    if ctx.strategy_names or ctx.hypotheses:
+        result.append(_DIVERSITY_INSTRUCTION)
+    return result
 
 
 @dataclass
@@ -176,14 +237,26 @@ class AIBatchResearchRunner:
 
         items: list[AIBatchRunItem] = []
         all_warnings: list[str] = []
+        diversity_ctx = _DiversityContext()
 
         for i in range(count):
+            # Run 0 receives the caller's prior_failures unchanged.  Later runs get
+            # diversity instructions appended so the LLM avoids repeating itself.
+            if i == 0:
+                run_prior_failures = (
+                    list(prior_failures) if prior_failures is not None else None
+                )
+            else:
+                run_prior_failures = _build_diversity_prior_failures(
+                    prior_failures, diversity_ctx
+                )
+
             try:
                 run_result = self._runner.run(
                     corpus,
                     universe=universe,
                     constraints=constraints,
-                    prior_failures=prior_failures,
+                    prior_failures=run_prior_failures,
                     benchmark_symbol=benchmark_symbol,
                     benchmark_return=benchmark_return,
                 )
@@ -214,6 +287,7 @@ class AIBatchResearchRunner:
 
             items.append(item)
             all_warnings.extend(item.warnings)
+            _update_diversity_context(item, diversity_ctx)
 
         valid_items = [it for it in items if it.valid]
         best_item = (

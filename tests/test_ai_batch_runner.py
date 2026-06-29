@@ -32,6 +32,7 @@ from src.llm.ai_batch_runner import (
     AIBatchResearchRunner,
     AIBatchRunItem,
     AIBatchRunResult,
+    _DIVERSITY_INSTRUCTION,
     _extract_score,
 )
 from src.llm.ai_experiment_runner import AIExperimentRunResult, AIExperimentRunner
@@ -142,6 +143,7 @@ class _CannedAIExperimentRunner:
         self.calls.append(
             {
                 "universe": universe,
+                "prior_failures": list(prior_failures) if prior_failures is not None else None,
                 "benchmark_symbol": benchmark_symbol,
                 "benchmark_return": benchmark_return,
             }
@@ -730,3 +732,123 @@ def test_no_network_calls():
         assert result.valid_count == 1
     finally:
         socket.socket = original
+
+
+# ---------------------------------------------------------------------------
+# Diversity — prior_failures forwarding
+# ---------------------------------------------------------------------------
+
+
+def test_diversity_first_run_gets_user_prior_failures():
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([valid])
+    batch.run_batch(
+        _default_corpus(), universe=["SPY"], count=2, prior_failures=["user-fail-1"]
+    )
+    assert canned.calls[0]["prior_failures"] == ["user-fail-1"]
+
+
+def test_diversity_first_run_gets_none_when_no_user_prior_failures():
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([valid])
+    batch.run_batch(_default_corpus(), universe=["SPY"], count=2)
+    assert canned.calls[0]["prior_failures"] is None
+
+
+def test_diversity_second_run_includes_strategy_name():
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([valid])
+    batch.run_batch(_default_corpus(), universe=["SPY"], count=2)
+    pf = canned.calls[1]["prior_failures"]
+    assert pf is not None
+    assert any("momentum-batch-v1" in s for s in pf)
+
+
+def test_diversity_second_run_avoids_strategy_name_label():
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([valid])
+    batch.run_batch(_default_corpus(), universe=["SPY"], count=2)
+    pf = canned.calls[1]["prior_failures"]
+    assert any("Avoid repeating strategy name" in s for s in pf)
+
+
+def test_diversity_second_run_includes_hypothesis():
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([valid])
+    batch.run_batch(_default_corpus(), universe=["SPY"], count=2)
+    pf = canned.calls[1]["prior_failures"]
+    assert pf is not None
+    assert any("Avoid repeating hypothesis" in s for s in pf)
+
+
+def test_diversity_second_run_includes_generic_instruction():
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([valid])
+    batch.run_batch(_default_corpus(), universe=["SPY"], count=2)
+    pf = canned.calls[1]["prior_failures"]
+    assert any(_DIVERSITY_INSTRUCTION in s for s in pf)
+
+
+def test_diversity_user_prior_failures_preserved_in_later_runs():
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([valid])
+    batch.run_batch(
+        _default_corpus(), universe=["SPY"], count=2, prior_failures=["user-fail-1"]
+    )
+    pf = canned.calls[1]["prior_failures"]
+    assert "user-fail-1" in pf
+
+
+def test_diversity_invalid_run_hypothesis_added_to_context():
+    # Invalid run still generates a hypothesis; later runs should avoid it.
+    invalid = _build_invalid_result()
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([invalid, valid])
+    batch.run_batch(_default_corpus(), universe=["SPY"], count=2)
+    pf = canned.calls[1]["prior_failures"]
+    assert pf is not None
+    assert any("Avoid repeating hypothesis" in s for s in pf)
+
+
+def test_diversity_invalid_run_strategy_name_not_added():
+    # Invalid run has no validated StrategySpec — its name must not appear in context.
+    invalid = _build_invalid_result()
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([invalid, valid])
+    batch.run_batch(_default_corpus(), universe=["SPY"], count=2)
+    pf = canned.calls[1]["prior_failures"]
+    # If a strategy name entry appears at all it belongs to the *valid* result from
+    # a prior run — not an invalid one (since invalid has no strategy_spec).
+    # Run 0 here is *invalid*, so no strategy name should exist yet.
+    assert pf is None or not any("Avoid repeating strategy name" in s for s in (pf or []))
+
+
+def test_diversity_exception_run_does_not_add_to_context():
+    exc = RuntimeError("boom")
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([exc, valid])
+    batch.run_batch(_default_corpus(), universe=["SPY"], count=2)
+    pf = canned.calls[1]["prior_failures"]
+    # Exception items have no result — diversity context must be empty → no diversity entries.
+    assert pf is None or pf == []
+
+
+def test_diversity_third_run_includes_second_run_strategy_name():
+    # With 3 runs using the same valid result, run 2's prior_failures must mention
+    # the strategy name (de-duplicated — it appears once even though two runs produced it).
+    valid = _build_valid_result()
+    batch, canned = _make_batch_runner([valid])
+    batch.run_batch(_default_corpus(), universe=["SPY"], count=3)
+    pf2 = canned.calls[2]["prior_failures"]
+    name_entries = [s for s in pf2 if "Avoid repeating strategy name" in s]
+    assert len(name_entries) == 1  # de-duplicated
+
+
+def test_diversity_repeated_runs_are_deterministic():
+    valid = _build_valid_result()
+    batch1, canned1 = _make_batch_runner([valid])
+    batch2, canned2 = _make_batch_runner([valid])
+    batch1.run_batch(_default_corpus(), universe=["SPY"], count=3)
+    batch2.run_batch(_default_corpus(), universe=["SPY"], count=3)
+    assert canned1.calls[1]["prior_failures"] == canned2.calls[1]["prior_failures"]
+    assert canned1.calls[2]["prior_failures"] == canned2.calls[2]["prior_failures"]
