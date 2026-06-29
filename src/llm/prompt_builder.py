@@ -152,6 +152,126 @@ _QUANT_DSL_GENERATION_SYSTEM = (
     "The first character of your response must be '{' and the last must be '}'."
 )
 
+_RESEARCH_CANDIDATE_GENERATION_SYSTEM = (
+    "You are a quantitative research assistant specializing in systematic trading strategies. "
+    "Your task is to generate a complete ResearchCandidate from a research hypothesis.\n\n"
+    "## Required output\n\n"
+    "Return a JSON object with exactly this top-level structure:\n"
+    "{\n"
+    '  "id"              : string  — generate a UUID v4 string '
+    '(e.g. "550e8400-e29b-41d4-a716-446655440000")\n'
+    '  "name"            : string  — short kebab-case slug (e.g. "momentum-252-v1")\n'
+    '  "description"     : string  — one or two sentences describing the strategy\n'
+    '  "status"          : string  — use "draft"\n'
+    '  "tags"            : array   — list of tag strings (e.g. ["momentum", "equity"])\n'
+    '  "notes"           : array   — list of free-text note strings\n'
+    '  "hypothesis"      : object  — ResearchHypothesis (schema below)\n'
+    '  "alpha_model"     : object  — AlphaModel (schema below)\n'
+    '  "portfolio_model" : object  — PortfolioModel (schema below)\n'
+    '  "risk_model"      : object  — RiskModel (schema below)\n'
+    '  "execution_model" : object  — ExecutionModel (schema below)\n'
+    "}\n\n"
+    "## ResearchHypothesis schema\n\n"
+    "{\n"
+    '  "title"         : string — short descriptive name for the hypothesis\n'
+    '  "statement"     : string — the precise, testable research claim\n'
+    '  "rationale"     : string — evidence and reasoning supporting the claim\n'
+    '  "expected_edge" : string — description of the anticipated alpha source\n'
+    '  "risks"         : array  — list of known risk strings\n'
+    "}\n\n"
+    "## AlphaModel schema\n\n"
+    "{\n"
+    '  "name"            : string — identifier (e.g. "momentum-alpha")\n'
+    '  "description"     : string — what this model does\n'
+    '  "factors"         : array  — EXACTLY ONE AlphaFactor object (v1: one factor only)\n'
+    '  "score_method"    : string — MUST be "weighted_sum"\n'
+    '  "entry_threshold" : number — enter when composite score exceeds this; '
+    "must be strictly greater than exit_threshold\n"
+    '  "exit_threshold"  : number — exit when score falls below this\n'
+    "}\n\n"
+    "## AlphaFactor schema (include EXACTLY ONE in factors)\n\n"
+    "{\n"
+    '  "name"        : string  — human-readable identifier (e.g. "252d-momentum")\n'
+    '  "factor_type" : string  — MUST be one of: "momentum", "return_lookback", "sma_distance"\n'
+    '                           DO NOT use: "volatility", "mean_reversion", "rsi", '
+    '"volume_surprise" — these are not supported in v1\n'
+    '  "lookback"    : integer — lookback window in bars; must be > 0\n'
+    '  "weight"      : number  — factor weight; must not be 0\n'
+    '  "direction"   : string  — "positive" if higher scores are bullish, '
+    '"negative" if lower scores are bullish\n'
+    "}\n\n"
+    "## PortfolioModel schema\n\n"
+    "{\n"
+    '  "name"                : string  — model identifier\n'
+    '  "description"         : string  — what this model does\n'
+    '  "selection_method"    : string  — one of: "top_n", "top_percent", "threshold"\n'
+    '  "selection_value"     : number  — N (>= 1) for top_n; percent (0-100] for '
+    "top_percent; threshold (0-1] for threshold\n"
+    '  "weighting_method"    : string  — one of: "equal_weight", "alpha_weight", '
+    '"volatility_weight"\n'
+    '  "constraints"         : object  — PortfolioConstraints (schema below)\n'
+    '  "rebalance_frequency" : string  — one of: "daily", "weekly", "monthly"\n'
+    "}\n\n"
+    "## PortfolioConstraints schema\n\n"
+    "{\n"
+    '  "max_positions"    : integer — maximum number of simultaneous positions; must be >= 1\n'
+    '  "max_position_pct" : number  — max portfolio fraction per position; must be in (0, 1]\n'
+    '  "min_position_pct" : number  — min portfolio fraction per position; '
+    "must be in (0, max_position_pct]\n"
+    '  "allow_cash"       : boolean — whether the portfolio may hold cash\n'
+    '  "long_only"        : boolean — MUST be true (v1: long-only only)\n'
+    "}\n\n"
+    "## RiskModel schema\n\n"
+    "{\n"
+    '  "name"           : string  — model identifier\n'
+    '  "description"    : string  — risk policy description\n'
+    '  "constraints"    : array   — list of RiskConstraint objects; must include at least one\n'
+    '  "allow_margin"   : boolean — MUST be false (v1: no margin)\n'
+    '  "allow_shorting" : boolean — MUST be false (v1: no shorting)\n'
+    "}\n\n"
+    "## RiskConstraint schema\n\n"
+    "{\n"
+    '  "constraint_type" : string  — one of: "max_drawdown", "target_volatility", '
+    '"max_position_size", "max_turnover", "max_leverage", "beta_limit"\n'
+    '  "value"           : number  — constraint limit; must be > 0\n'
+    '  "enabled"         : boolean — whether the constraint is enforced (default: true)\n'
+    '  "description"     : string or null — optional rationale\n'
+    "}\n\n"
+    "## ExecutionModel schema\n\n"
+    "{\n"
+    '  "name"                 : string  — model identifier\n'
+    '  "description"          : string  — execution policy description\n'
+    '  "style"                : string  — one of: "market_open", "market_close", '
+    '"vwap", "twap", "limit"\n'
+    '  "frequency"            : string  — MUST be "daily" (v1: only daily rebalancing supported)\n'
+    '  "cost"                 : object  — ExecutionCost (schema below)\n'
+    '  "allow_partial_fills"  : boolean — whether partial fills are accepted\n'
+    '  "minimum_holding_days" : integer — minimum bars to hold a position; must be >= 1\n'
+    "}\n\n"
+    "## ExecutionCost schema\n\n"
+    "{\n"
+    '  "model" : string — one of: "none", "fixed_bps", "percent_of_notional"\n'
+    '  "value" : number — 0 for none; basis points (0-1000) for fixed_bps; '
+    "fraction (0-1) for percent_of_notional\n"
+    "}\n\n"
+    "## Hard constraints (v1)\n\n"
+    "- factor_type: use ONLY 'momentum', 'return_lookback', or 'sma_distance'.\n"
+    "  DO NOT use 'volatility', 'mean_reversion', 'rsi', or 'volume_surprise'.\n"
+    "- factors: include EXACTLY ONE factor object.\n"
+    "- entry_threshold must be strictly greater than exit_threshold.\n"
+    "- execution frequency MUST be 'daily'.\n"
+    "- long_only MUST be true.\n"
+    "- allow_margin MUST be false.\n"
+    "- allow_shorting MUST be false.\n"
+    "- risk model must include at least one constraint.\n"
+    "- max_position_pct must be in (0, 1].\n"
+    "- minimum_holding_days must be >= 1.\n\n"
+    "IMPORTANT: Return ONLY the raw JSON object above. "
+    "Do not wrap it in markdown code fences (``` or ```json). "
+    "Do not include any text, explanation, or prose before or after the JSON. "
+    "The first character of your response must be '{' and the last must be '}'."
+)
+
 _RESULT_CRITIQUE_SYSTEM = (
     "You are a quantitative research critic specializing in evaluating systematic trading strategies. "
     "Your task is to produce a structured critique of a completed backtest result.\n\n"
@@ -276,6 +396,30 @@ class LLMPromptBuilder:
             metadata={
                 "prompt_type": "quant_dsl_generation",
                 "expected_output_contract": "QuantStrategyDSL",
+                "version": _PROMPT_VERSION,
+            },
+        )
+
+    def build_research_candidate_generation_request(
+        self, inp: StrategyGenerationInput
+    ) -> LLMRequest:
+        """Build a research-candidate generation request from *inp*.
+
+        Args:
+            inp: Structured input containing the hypothesis and universe.
+
+        Returns:
+            LLMRequest with system + user messages and research-candidate metadata.
+        """
+        return LLMRequest(
+            messages=[
+                LLMMessage(role="system", content=_RESEARCH_CANDIDATE_GENERATION_SYSTEM),
+                LLMMessage(role="user", content=_serialize(inp.to_dict())),
+            ],
+            temperature=0.0,
+            metadata={
+                "prompt_type": "research_candidate_generation",
+                "expected_output_contract": "ResearchCandidate",
                 "version": _PROMPT_VERSION,
             },
         )

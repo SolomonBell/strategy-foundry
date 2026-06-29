@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from src.quant.dsl import QuantStrategyDSL
+    from src.research_candidate.model import ResearchCandidate
 
 from src.llm.contracts import (
     HypothesisPromptInput,
@@ -130,6 +131,30 @@ class LLMTaskService:
         response = self._provider.complete(request)
         data = self._parse_json(response.content, "quant_dsl_generation")
         return self._parse_contract(QuantStrategyDSL, data, "quant_dsl_generation")
+
+    def generate_research_candidate(
+        self, inp: StrategyGenerationInput
+    ) -> "ResearchCandidate":
+        """Generate a ResearchCandidate from *inp*.
+
+        Args:
+            inp: Structured context containing the hypothesis and universe.
+
+        Returns:
+            A ResearchCandidate parsed from the provider response.
+
+        Raises:
+            ValueError: If the response contains invalid JSON, is missing
+                        required fields, or contains unrecognised enum values.
+        """
+        from src.research_candidate.model import ResearchCandidate
+
+        request = self._builder.build_research_candidate_generation_request(inp)
+        response = self._provider.complete(request)
+        data = self._parse_json(response.content, "research_candidate_generation")
+        return self._parse_contract(
+            ResearchCandidate, data, "research_candidate_generation"
+        )
 
     def critique_results(self, inp: ResultCritiqueInput) -> ResultCritiqueOutput:
         """Critique a backtest result from *inp*.
