@@ -1,14 +1,16 @@
 """src.research_candidate — Research Candidate Model and lifecycle types.
 
 v1 exports:
-    ResearchHypothesis                 Structured research hypothesis.
-    CandidateStatus                    Lifecycle status enum.
-    ResearchCandidate                  Central composed research object.
-    ResearchCandidateValidationResult  Outcome of a validation run.
-    ResearchCandidateValidator         End-to-end validator.
-    research_candidate_to_json         Deterministic JSON serialization helper.
+    ResearchHypothesis                      Structured research hypothesis.
+    CandidateStatus                         Lifecycle status enum.
+    ResearchCandidate                       Central composed research object.
+    ResearchCandidateValidationResult       Outcome of a validation run.
+    ResearchCandidateValidator              End-to-end validator.
+    research_candidate_to_json              Deterministic JSON serialization helper.
+    ResearchCandidateToQuantDSLAdapter      Bridge to QuantStrategyDSL pipeline.
 """
 
+from src.research_candidate.adapter import ResearchCandidateToQuantDSLAdapter
 from src.research_candidate.model import (
     CandidateStatus,
     ResearchCandidate,
@@ -21,6 +23,7 @@ from src.research_candidate.model import (
 __all__ = [
     "CandidateStatus",
     "ResearchCandidate",
+    "ResearchCandidateToQuantDSLAdapter",
     "ResearchCandidateValidationResult",
     "ResearchCandidateValidator",
     "ResearchHypothesis",
