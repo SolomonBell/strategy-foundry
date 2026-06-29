@@ -649,6 +649,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Pre-computed benchmark total return %% forwarded to each run (e.g. 46.0 for +46%%)",
     )
 
+    # inspect-ai-batch
+    inspect_p = subparsers.add_parser(
+        "inspect-ai-batch",
+        help="Inspect an AI batch result file and evaluate strategy diversity.",
+    )
+    inspect_p.add_argument(
+        "batch_result",
+        metavar="FILE",
+        help="Path to an AIBatchRunResult JSON file (produced by run-ai-batch --output)",
+    )
+
     # env-check
     subparsers.add_parser(
         "env-check",
@@ -2389,6 +2400,99 @@ def cmd_run_ai_batch(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# inspect-ai-batch
+# ---------------------------------------------------------------------------
+
+
+def cmd_inspect_ai_batch(args: argparse.Namespace) -> int:
+    """Load an AIBatchRunResult JSON and print a diversity inspection report."""
+    from src.llm.ai_batch_runner import AIBatchRunResult
+    from src.llm.batch_inspector import DiversityLevel, inspect_batch
+
+    path = Path(args.batch_result)
+    if not path.exists():
+        print(f"Error: Batch result file not found — {path}", file=sys.stderr)
+        return 1
+
+    try:
+        raw = json.loads(path.read_text())
+        result = AIBatchRunResult.from_dict(raw)
+    except json.JSONDecodeError as exc:
+        print(f"Error: Invalid JSON in batch result file — {exc}", file=sys.stderr)
+        return 1
+    except (KeyError, ValueError) as exc:
+        print(f"Error: Failed to parse batch result — {exc}", file=sys.stderr)
+        return 1
+
+    inspection = inspect_batch(result)
+    s = inspection.stats
+    a = inspection.assessment
+
+    # --- Summary Table ---
+    print("AI Batch Inspection")
+    print("=" * 82)
+    print()
+    header = f"{'Idx':>3}  {'Score':>7}  {'Valid':>5}  {'Name':<25}  {'Universe':<12}  Hypothesis"
+    print(header)
+    print("-" * 82)
+    for row in inspection.rows:
+        score_str = f"{row.score:7.1f}" if row.score is not None else "    N/A"
+        valid_str = "YES" if row.valid else "NO "
+        print(
+            f"{row.index:>3}  {score_str}  {valid_str:>5}  "
+            f"{row.name:<25.25}  {row.universe:<12.12}  {row.hypothesis_short}"
+        )
+    print()
+
+    # --- Diversity Analysis ---
+    print("Diversity Analysis")
+    print("-" * 40)
+    print(f"Total runs:              {s.total_count}")
+    print(f"Valid:                   {s.valid_count}")
+    print(f"Invalid:                 {s.invalid_count}")
+    print()
+    print(f"Unique strategy names:   {len(s.unique_strategy_names)}")
+    if s.duplicate_strategy_names:
+        print(f"  Duplicates: {', '.join(s.duplicate_strategy_names)}")
+    print(f"Unique hypotheses:       {len(s.unique_hypotheses)}")
+    if s.duplicate_hypotheses:
+        print(f"  Duplicates detected ({len(s.duplicate_hypotheses)})")
+    print(f"Unique entry rules:      {len(s.unique_entry_rules)}")
+    if s.duplicate_entry_rules:
+        print("  Entry rule duplicated")
+    print(f"Unique exit rules:       {len(s.unique_exit_rules)}")
+    if s.duplicate_exit_rules:
+        print("  Exit rule duplicated")
+    print(f"Unique signal configs:   {s.unique_signal_configs}")
+    if s.scores:
+        print(f"Average score:           {s.average_score:.1f}")
+        print(f"Best score:              {s.best_score:.1f}")
+        print(f"Worst score:             {s.worst_score:.1f}")
+    else:
+        print("Average score:           N/A")
+        print("Best score:              N/A")
+        print("Worst score:             N/A")
+    print()
+
+    # --- Diversity Assessment ---
+    print("Diversity Assessment")
+    print("-" * 40)
+    level_display = {
+        DiversityLevel.HIGH: "HIGH",
+        DiversityLevel.MEDIUM: "MEDIUM",
+        DiversityLevel.LOW: "LOW",
+    }
+    print(level_display[a.level])
+    print()
+    print("Reasoning:")
+    for reason in a.reasons:
+        print(f"  - {reason}")
+    print()
+
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # env-check
 # ---------------------------------------------------------------------------
 
@@ -2494,6 +2598,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run_ai_experiment(args)
     if args.command == "run-ai-batch":
         return cmd_run_ai_batch(args)
+    if args.command == "inspect-ai-batch":
+        return cmd_inspect_ai_batch(args)
     if args.command == "env-check":
         return cmd_env_check()
 
