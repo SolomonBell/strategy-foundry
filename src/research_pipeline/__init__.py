@@ -14,6 +14,11 @@ from src.research_pipeline.research_execution_service import (
     ResearchExecutionService,
 )
 from src.research_pipeline.research_execution_store import ResearchExecutionStore
+from src.research_pipeline.research_optimization_loop import (
+    ResearchOptimizationIteration,
+    ResearchOptimizationLoop,
+    ResearchOptimizationLoopResult,
+)
 from src.research_pipeline.research_pipeline_run import ResearchPipelineRun
 from src.research_pipeline.research_pipeline_runner import ResearchPipelineRunner
 from src.research_pipeline.research_pipeline_service import (
@@ -31,6 +36,9 @@ __all__ = [
     "ResearchExecutionResult",
     "ResearchExecutionService",
     "ResearchExecutionStore",
+    "ResearchOptimizationIteration",
+    "ResearchOptimizationLoop",
+    "ResearchOptimizationLoopResult",
     "ResearchPipelineResult",
     "ResearchPipelineRun",
     "ResearchPipelineRunner",

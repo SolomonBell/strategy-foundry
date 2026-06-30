@@ -6,7 +6,7 @@ execution logic.  All deterministic work (backtest, scoring, analysis)
 is delegated to injected services.  No LLM call is made after
 ResearchPipelineRunner completes.
 
-Pipeline:
+Pipeline (LLM path via execute()):
     StrategyGenerationInput
         ↓  ResearchPipelineRunner.run()
     ResearchPipelineRun  (persisted, contains StrategySpec)
@@ -16,6 +16,13 @@ Pipeline:
     ScoringResult
         ↓  AnalysisProvider.analyze()
     AnalysisReport
+        ↓  ResearchExecutionResult
+
+Deterministic path via execute_candidate() — no LLM:
+    ResearchCandidate
+        ↓  ResearchCandidateToStrategySpecAdapter.to_strategy_spec()
+    StrategySpec  (synthetic ResearchPipelineRun, no pipeline runner)
+        ↓  BacktestRunner.run() → ScoreProvider.score() → AnalysisProvider.analyze()
         ↓  ResearchExecutionResult
 
 Classes:
@@ -35,8 +42,10 @@ from src.research_pipeline.research_pipeline_run import ResearchPipelineRun
 if TYPE_CHECKING:
     from src.analysis.analysis_report import AnalysisReport
     from src.backtesting.results import BacktestExecutionResult
+    from src.core.models import StrategySpec
     from src.llm.contracts import StrategyGenerationInput
     from src.pipeline.interfaces import AnalysisProvider, BacktestRunner, ScoreProvider
+    from src.research_candidate.model import ResearchCandidate
     from src.research_pipeline.research_pipeline_runner import ResearchPipelineRunner
     from src.scoring.score_engine import ScoringResult
 
@@ -194,6 +203,88 @@ class ResearchExecutionService:
                 warnings=warnings,
             )
 
+        # Stages 2–4 — deterministic (shared with execute_candidate)
+        return self._run_stages_2_to_4(pipeline_run, strategy_spec, warnings)
+
+    def execute_candidate(
+        self,
+        candidate: ResearchCandidate,
+        metadata: dict[str, Any] | None = None,
+    ) -> ResearchExecutionResult:
+        """Execute a ResearchCandidate deterministically — no LLM call.
+
+        Converts *candidate* to a StrategySpec via ResearchCandidateToStrategySpecAdapter,
+        wraps it in a synthetic ResearchPipelineRun (provenance only, no LLM pipeline
+        was run), then delegates to stages 2–4 (backtest → score → analysis).
+
+        Args:
+            candidate: The research candidate to execute.
+            metadata:  Optional key/value pairs forwarded to the pipeline run.
+
+        Returns:
+            ResearchExecutionResult.  If adapter conversion fails, an error
+            result is returned with no backtest, score, or analysis artifacts.
+        """
+        from src.llm.contracts import StrategyGenerationInput
+        from src.research_candidate.adapter import ResearchCandidateToStrategySpecAdapter
+        from src.research_pipeline.research_pipeline_service import ResearchPipelineResult
+
+        warnings: list[str] = []
+        synthetic_input = StrategyGenerationInput(
+            hypothesis=candidate.description or candidate.name,
+            hypothesis_id=candidate.id,
+        )
+
+        try:
+            strategy_spec = ResearchCandidateToStrategySpecAdapter().to_strategy_spec(candidate)
+        except ValueError as exc:
+            pipeline_result = ResearchPipelineResult(
+                hypothesis=None,
+                research_candidate=candidate,
+                strategy_spec=None,
+                errors=[f"candidate-to-spec conversion failed: {exc}"],
+            )
+            pipeline_run = ResearchPipelineRun.create(
+                input=synthetic_input,
+                result=pipeline_result,
+                metadata=metadata,
+            )
+            return ResearchExecutionResult(
+                pipeline_run=pipeline_run,
+                execution_result=None,
+                score_result=None,
+                analysis_report=None,
+                errors=[f"candidate-to-spec conversion failed: {exc}"],
+                warnings=warnings,
+            )
+
+        pipeline_result = ResearchPipelineResult(
+            hypothesis=None,
+            research_candidate=candidate,
+            strategy_spec=strategy_spec,
+        )
+        pipeline_run = ResearchPipelineRun.create(
+            input=synthetic_input,
+            result=pipeline_result,
+            metadata=metadata,
+        )
+        return self._run_stages_2_to_4(pipeline_run, strategy_spec, warnings)
+
+    # ------------------------------------------------------------------
+    # Private helpers
+    # ------------------------------------------------------------------
+
+    def _run_stages_2_to_4(
+        self,
+        pipeline_run: ResearchPipelineRun,
+        strategy_spec: StrategySpec,
+        warnings: list[str],
+    ) -> ResearchExecutionResult:
+        """Run backtest → score → analysis and return a ResearchExecutionResult.
+
+        Shared by execute() and execute_candidate().  Mutates *warnings* in place
+        (extends it with per-stage warnings before returning).
+        """
         # Stage 2 — deterministic backtest
         try:
             execution_result = self._backtest_runner.run(strategy_spec)
