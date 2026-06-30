@@ -68,12 +68,20 @@ _VALID_STRATEGY_JSON: str = json.dumps({
 
 
 class _FullFixedProvider(LLMProvider):
-    """Returns canned JSON matched to prompt_type in request metadata."""
+    """Returns canned JSON matched to prompt_type in request metadata.
+
+    hypothesis_generation → canned hypothesis JSON
+    research_candidate_generation → delegates to MockLLMProvider (v2 pipeline)
+    strategy_generation → canned v1 strategy JSON (v1 path only; no longer used by CLI)
+    """
 
     def complete(self, request: LLMRequest) -> LLMResponse:
+        from src.llm.mock_provider import MockLLMProvider
         prompt_type = request.metadata.get("prompt_type", "")
         if prompt_type == "hypothesis_generation":
             return LLMResponse(content=_HYPOTHESIS_JSON, model="test")
+        if prompt_type == "research_candidate_generation":
+            return MockLLMProvider().complete(request)
         if prompt_type == "strategy_generation":
             return LLMResponse(content=_VALID_STRATEGY_JSON, model="test")
         raise ValueError(f"Unknown prompt_type: {prompt_type!r}")
@@ -96,6 +104,7 @@ def _make_args(**overrides) -> argparse.Namespace:
         benchmark_return=None,
         backtest_mode="simulated",
         workspace_dir="lean-workspace",
+        store_dir="/tmp/foundry_test_pipeline_runs",
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -217,13 +226,14 @@ def test_invalid_corpus_json_prints_error(tmp_path, capsys):
 
 
 # ---------------------------------------------------------------------------
-# Mock provider path — produces invalid strategy candidates → exit 1
+# Mock provider path — v2 pipeline produces valid results
 # ---------------------------------------------------------------------------
 
 
-def test_mock_provider_path_exits_nonzero():
+def test_mock_provider_path_exits_zero():
+    # v2: MockLLMProvider handles research_candidate_generation → valid result
     rc = cmd_run_ai_batch(_make_args(count=2))
-    assert rc == 1
+    assert rc == 0
 
 
 def test_mock_provider_prints_provider_name(capsys):
@@ -342,7 +352,8 @@ def test_no_api_key_required_for_mock_provider():
     backup = os.environ.pop("ANTHROPIC_API_KEY", None)
     try:
         rc = cmd_run_ai_batch(_make_args(provider="mock", count=1))
-        assert rc == 1  # invalid strategy, not a key error
+        # v2: mock provider produces valid result, not a key error
+        assert rc == 0
     finally:
         if backup is not None:
             os.environ["ANTHROPIC_API_KEY"] = backup

@@ -596,6 +596,14 @@ def build_parser() -> argparse.ArgumentParser:
              "(requires lean CLI + Docker). Default: simulated",
     )
     ai_exp_p.add_argument(
+        "--store-dir",
+        default="data/research_pipeline_runs",
+        metavar="DIR",
+        dest="store_dir",
+        help="Directory for persisting ResearchPipelineRun records. "
+             "Default: data/research_pipeline_runs",
+    )
+    ai_exp_p.add_argument(
         "--workspace-dir",
         default="lean-workspace",
         metavar="DIR",
@@ -671,6 +679,14 @@ def build_parser() -> argparse.ArgumentParser:
         dest="backtest_mode",
         help="Backtest engine to use: simulated (fast, synthetic metrics) or real "
              "(requires lean CLI + Docker). Default: simulated",
+    )
+    ai_batch_p.add_argument(
+        "--store-dir",
+        default="data/research_pipeline_runs",
+        metavar="DIR",
+        dest="store_dir",
+        help="Directory for persisting ResearchPipelineRun records. "
+             "Default: data/research_pipeline_runs",
     )
     ai_batch_p.add_argument(
         "--workspace-dir",
@@ -2382,18 +2398,75 @@ def cmd_research_pipeline_run(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# run-ai-experiment / run-ai-batch helpers
+# ---------------------------------------------------------------------------
+
+
+def _corpus_to_text(corpus) -> str:
+    """Serialize ResearchCorpus documents to a flat text string for StrategyGenerationInput."""
+    parts = []
+    for doc in corpus.documents:
+        parts.append(f"[{doc.document_type.value.upper()}] {doc.title}")
+        parts.append(doc.content)
+    return "\n\n".join(parts)
+
+
+def _build_research_execution_service(args: argparse.Namespace):
+    """Build ResearchExecutionService from CLI args.  Monkeypatchable for testing."""
+    from src.analysis.analysis_agent import AnalysisAgent
+    from src.llm.ai_hypothesis_service import AIHypothesisService
+    from src.llm.ai_research_candidate_service import AIResearchCandidateGenerationService
+    from src.llm.task_service import LLMTaskService
+    from src.research_pipeline import (
+        ResearchExecutionService,
+        ResearchPipelineRunner,
+        ResearchPipelineService,
+        ResearchPipelineStore,
+    )
+    from src.scoring.score_engine import ScoringEngine
+
+    store_dir = getattr(args, "store_dir", "data/research_pipeline_runs")
+    benchmark_symbol = getattr(args, "benchmark_symbol", None)
+    benchmark_return = getattr(args, "benchmark_return", None)
+
+    provider = _build_llm_provider(args)
+    task_service = LLMTaskService(provider=provider)
+    pipeline_service = ResearchPipelineService(
+        hypothesis_service=AIHypothesisService(task_service=task_service),
+        research_candidate_service=AIResearchCandidateGenerationService(
+            task_service=task_service
+        ),
+    )
+    pipeline_runner = ResearchPipelineRunner(
+        service=pipeline_service,
+        store=ResearchPipelineStore(root_dir=store_dir),
+    )
+    backtest_runner = _build_ai_backtest_runner(args.backtest_mode, args)
+
+    class _ScoringAdapter:
+        def score(self, backtest_result, **_kwargs):
+            return ScoringEngine().score(
+                backtest_result,
+                benchmark_symbol=benchmark_symbol,
+                benchmark_return_pct=benchmark_return,
+            )
+
+    return ResearchExecutionService(
+        pipeline_runner=pipeline_runner,
+        backtest_runner=backtest_runner,
+        score_provider=_ScoringAdapter(),
+        analysis_provider=AnalysisAgent(),
+    )
+
+
+# ---------------------------------------------------------------------------
 # run-ai-experiment
 # ---------------------------------------------------------------------------
 
 
 def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
     """Generate a strategy from a ResearchCorpus and run a deterministic experiment."""
-    from src.experiments.experiment_runner import ExperimentRunner
-    from src.llm.ai_experiment_runner import AIExperimentRunner
-    from src.llm.ai_hypothesis_service import AIHypothesisService
-    from src.llm.ai_research_pipeline import AIResearchPipeline
-    from src.llm.ai_strategy_service import AIStrategyGenerationService
-    from src.llm.task_service import LLMTaskService
+    from src.llm.contracts import StrategyGenerationInput
     from src.research.document import ResearchCorpus
 
     # 1. Load corpus
@@ -2417,55 +2490,34 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
         print("Error: --universe must contain at least one symbol.", file=sys.stderr)
         return 1
 
-    # 3. Build provider
+    # 3. Build execution service
     try:
-        provider = _build_llm_provider(args)
+        service = _build_research_execution_service(args)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    # 4. Build AI experiment runner
-    try:
-        backtest_runner = _build_ai_backtest_runner(args.backtest_mode, args)
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    from src.strategy.executability_validator import StrategyExecutabilityValidator
-
-    task_service = LLMTaskService(provider=provider)
-    research_pipeline = AIResearchPipeline(
-        hypothesis_service=AIHypothesisService(task_service=task_service),
-        strategy_service=AIStrategyGenerationService(
-            task_service=task_service,
-            executability_validator=StrategyExecutabilityValidator(),
-        ),
-    )
-    ai_runner = AIExperimentRunner(
-        research_pipeline=research_pipeline,
-        experiment_runner=ExperimentRunner(backtest_runner=backtest_runner),
-    )
-
-    # 5. Run
-    result = ai_runner.run(
-        corpus,
+    # 4. Run
+    inp = StrategyGenerationInput(
+        hypothesis=_corpus_to_text(corpus),
         universe=universe,
-        benchmark_symbol=args.benchmark_symbol,
-        benchmark_return=args.benchmark_return,
     )
+    result = service.execute(inp)
 
-    # 6. Print summary
+    # 5. Print summary
     status_label = "VALID" if result.valid else "INVALID"
-    hyp = result.research_result.hypothesis_result.hypothesis_output.hypothesis
+    hyp_obj = result.pipeline_run.result.hypothesis
+    hyp = hyp_obj.hypothesis if hyp_obj is not None else "(no hypothesis generated)"
     hyp_short = hyp[:120] + ("..." if len(hyp) > 120 else "")
+    strategy_spec = result.pipeline_run.result.strategy_spec
 
     print("AI Experiment Run")
     print()
     print(f"Provider:    {args.provider}")
     print(f"Result:      {status_label}")
     print(f"Hypothesis:  {hyp_short}")
-    if result.valid and result.strategy_spec is not None:
-        print(f"Strategy:    {result.strategy_spec.name}  (id={result.strategy_spec.id})")
+    if result.valid and strategy_spec is not None:
+        print(f"Strategy:    {strategy_spec.name}  (id={strategy_spec.id})")
     print()
 
     if result.errors:
@@ -2480,30 +2532,18 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
             print(f"  • {warn}")
         print()
 
-    # 7. Save outputs
+    # 6. Save outputs
     if args.output:
         out_path = Path(args.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(result.to_dict(), indent=2))
         print(f"Result saved: {out_path}")
 
-    if args.output_spec and result.strategy_spec is not None:
+    if args.output_spec and strategy_spec is not None:
         spec_out_path = Path(args.output_spec)
         spec_out_path.parent.mkdir(parents=True, exist_ok=True)
-        spec_out_path.write_text(json.dumps(result.strategy_spec.to_dict(), indent=2))
+        spec_out_path.write_text(json.dumps(strategy_spec.to_dict(), indent=2))
         print(f"Spec saved: {spec_out_path}")
-
-    # Surface backtest execution failure (e.g. executability pre-flight).
-    # This is separate from research validity so that a good spec that cannot
-    # be translated to executable LEAN code exits non-zero with a clear message.
-    if result.valid and result.experiment_result is not None:
-        from src.backtesting.results import BacktestStatus
-        bt = result.experiment_result.backtest_result
-        if bt.status == BacktestStatus.FAILED and bt.errors:
-            print("Backtest failed:", file=sys.stderr)
-            for err in bt.errors:
-                print(f"  • {err}", file=sys.stderr)
-            return 1
 
     return 0 if result.valid else 1
 
@@ -2515,14 +2555,9 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
 
 def cmd_run_ai_batch(args: argparse.Namespace) -> int:
     """Generate and evaluate N AI strategies from a ResearchCorpus, rank by score."""
-    from src.experiments.experiment_runner import ExperimentRunner
-    from src.llm.ai_batch_runner import AIBatchResearchRunner
-    from src.llm.ai_experiment_runner import AIExperimentRunner
-    from src.llm.ai_hypothesis_service import AIHypothesisService
-    from src.llm.ai_research_pipeline import AIResearchPipeline
-    from src.llm.ai_strategy_service import AIStrategyGenerationService
-    from src.llm.task_service import LLMTaskService
+    from src.llm.contracts import StrategyGenerationInput
     from src.research.document import ResearchCorpus
+    from src.research_pipeline import ResearchExecutionBatchRunner
 
     if args.count < 1:
         print("Error: --count must be at least 1.", file=sys.stderr)
@@ -2548,40 +2583,17 @@ def cmd_run_ai_batch(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        provider = _build_llm_provider(args)
+        service = _build_research_execution_service(args)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    try:
-        backtest_runner = _build_ai_backtest_runner(args.backtest_mode, args)
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    from src.strategy.executability_validator import StrategyExecutabilityValidator
-
-    task_service = LLMTaskService(provider=provider)
-    research_pipeline = AIResearchPipeline(
-        hypothesis_service=AIHypothesisService(task_service=task_service),
-        strategy_service=AIStrategyGenerationService(
-            task_service=task_service,
-            executability_validator=StrategyExecutabilityValidator(),
-        ),
-    )
-    ai_runner = AIExperimentRunner(
-        research_pipeline=research_pipeline,
-        experiment_runner=ExperimentRunner(backtest_runner=backtest_runner),
-    )
-    batch_runner = AIBatchResearchRunner(ai_experiment_runner=ai_runner)
-
-    result = batch_runner.run_batch(
-        corpus,
+    inp = StrategyGenerationInput(
+        hypothesis=_corpus_to_text(corpus),
         universe=universe,
-        count=args.count,
-        benchmark_symbol=args.benchmark_symbol,
-        benchmark_return=args.benchmark_return,
     )
+    batch_runner = ResearchExecutionBatchRunner(execution_service=service)
+    result = batch_runner.run_batch(inp, count=args.count)
 
     print("AI Batch Run")
     print()
@@ -2594,10 +2606,10 @@ def cmd_run_ai_batch(args: argparse.Namespace) -> int:
         print(f"Best Score:  {result.best_item.score:.1f} / 100")
         if (
             result.best_item.result is not None
-            and result.best_item.result.strategy_spec is not None
+            and result.best_item.result.pipeline_run.result.strategy_spec is not None
         ):
-            spec_name = result.best_item.result.strategy_spec.name
-            print(f"Best Strategy: {spec_name}  (id={result.best_item.strategy_id})")
+            spec = result.best_item.result.pipeline_run.result.strategy_spec
+            print(f"Best Strategy: {spec.name}  (id={result.best_item.strategy_id})")
     else:
         print("Best Score:  N/A (no valid results)")
     print()

@@ -150,6 +150,7 @@ def _experiment_args(corpus_path: str, **overrides) -> argparse.Namespace:
         benchmark_return=None,
         output=None,
         output_spec=None,
+        store_dir="/tmp/foundry_test_pipeline_runs",
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -169,6 +170,7 @@ def _batch_args(corpus_path: str, **overrides) -> argparse.Namespace:
         count=1,
         output=None,
         output_dir=None,
+        store_dir="/tmp/foundry_test_pipeline_runs",
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -213,113 +215,82 @@ def _make_invalid_pipeline_result() -> AIResearchPipelineResult:
 
 
 # ---------------------------------------------------------------------------
-# Wiring proof — run-ai-experiment
+# Wiring proof — run-ai-experiment (v2: ResearchExecutionService)
 # ---------------------------------------------------------------------------
 
 
-def test_run_ai_experiment_wires_executability_validator(tmp_path):
-    """cmd_run_ai_experiment passes StrategyExecutabilityValidator to the service."""
+def test_run_ai_experiment_uses_research_execution_service(tmp_path, monkeypatch):
+    """cmd_run_ai_experiment routes through ResearchExecutionService (v2 path)."""
     from src.cli import cmd_run_ai_experiment
 
-    captured: dict = {}
-    original_init = AIStrategyGenerationService.__init__
+    called = [0]
 
-    def _spy_init(
-        self,
-        task_service,
-        validator=None,
-        executability_validator=None,
-        max_executability_retries=1,
-    ):
-        captured["executability_validator"] = executability_validator
-        original_init(self, task_service, validator, executability_validator, max_executability_retries)
+    class _FakeService:
+        def execute(self, input, metadata=None):
+            called[0] += 1
+            from tests.test_ai_experiment_cli_v2 import _FakeResearchExecutionResult
+            return _FakeResearchExecutionResult()
 
-    fake_pipeline_result = _make_invalid_pipeline_result()
-
-    with patch.object(AIStrategyGenerationService, "__init__", _spy_init):
-        with patch(
-            "src.llm.ai_research_pipeline.AIResearchPipeline.run",
-            return_value=fake_pipeline_result,
-        ):
-            args = _experiment_args(_minimal_corpus_file(tmp_path))
-            cmd_run_ai_experiment(args)
-
-    assert "executability_validator" in captured
-    assert isinstance(captured["executability_validator"], StrategyExecutabilityValidator)
+    monkeypatch.setattr("src.cli._build_research_execution_service", lambda _args: _FakeService())
+    cmd_run_ai_experiment(_experiment_args(_minimal_corpus_file(tmp_path)))
+    assert called[0] == 1
 
 
-def test_run_ai_experiment_executability_validator_is_default_instance(tmp_path):
-    """The wired executability_validator is a fresh StrategyExecutabilityValidator."""
+def test_run_ai_experiment_service_receives_corpus_as_hypothesis(tmp_path, monkeypatch):
+    """cmd_run_ai_experiment serializes the corpus to text for StrategyGenerationInput."""
     from src.cli import cmd_run_ai_experiment
 
-    captured: dict = {}
-    original_init = AIStrategyGenerationService.__init__
+    received = [None]
 
-    def _spy_init(self, task_service, validator=None, executability_validator=None, max_executability_retries=1):
-        captured["ev"] = executability_validator
-        original_init(self, task_service, validator, executability_validator, max_executability_retries)
+    class _FakeService:
+        def execute(self, input, metadata=None):
+            received[0] = input
+            from tests.test_ai_experiment_cli_v2 import _FakeResearchExecutionResult
+            return _FakeResearchExecutionResult()
 
-    with patch.object(AIStrategyGenerationService, "__init__", _spy_init):
-        with patch(
-            "src.llm.ai_research_pipeline.AIResearchPipeline.run",
-            return_value=_make_invalid_pipeline_result(),
-        ):
-            cmd_run_ai_experiment(_experiment_args(_minimal_corpus_file(tmp_path)))
-
-    ev = captured.get("ev")
-    assert ev is not None
-    assert type(ev) is StrategyExecutabilityValidator
+    monkeypatch.setattr("src.cli._build_research_execution_service", lambda _args: _FakeService())
+    cmd_run_ai_experiment(_experiment_args(_minimal_corpus_file(tmp_path)))
+    assert received[0] is not None
+    assert len(received[0].hypothesis) > 0
 
 
 # ---------------------------------------------------------------------------
-# Wiring proof — run-ai-batch
+# Wiring proof — run-ai-batch (v2: ResearchExecutionBatchRunner)
 # ---------------------------------------------------------------------------
 
 
-def test_run_ai_batch_wires_executability_validator(tmp_path):
-    """cmd_run_ai_batch passes StrategyExecutabilityValidator to the service."""
+def test_run_ai_batch_uses_research_execution_service(tmp_path, monkeypatch):
+    """cmd_run_ai_batch routes through ResearchExecutionService (v2 path)."""
     from src.cli import cmd_run_ai_batch
 
-    captured: dict = {}
-    original_init = AIStrategyGenerationService.__init__
+    called = [0]
 
-    def _spy_init(self, task_service, validator=None, executability_validator=None, max_executability_retries=1):
-        captured["executability_validator"] = executability_validator
-        original_init(self, task_service, validator, executability_validator, max_executability_retries)
+    class _FakeService:
+        def execute(self, input, metadata=None):
+            called[0] += 1
+            from tests.test_ai_experiment_cli_v2 import _FakeResearchExecutionResult
+            return _FakeResearchExecutionResult()
 
-    with patch.object(AIStrategyGenerationService, "__init__", _spy_init):
-        with patch(
-            "src.llm.ai_research_pipeline.AIResearchPipeline.run",
-            return_value=_make_invalid_pipeline_result(),
-        ):
-            args = _batch_args(_minimal_corpus_file(tmp_path))
-            cmd_run_ai_batch(args)
-
-    assert "executability_validator" in captured
-    assert isinstance(captured["executability_validator"], StrategyExecutabilityValidator)
+    monkeypatch.setattr("src.cli._build_research_execution_service", lambda _args: _FakeService())
+    cmd_run_ai_batch(_batch_args(_minimal_corpus_file(tmp_path)))
+    assert called[0] >= 1
 
 
-def test_run_ai_batch_executability_validator_is_default_instance(tmp_path):
-    """The wired executability_validator in run-ai-batch is a fresh StrategyExecutabilityValidator."""
+def test_run_ai_batch_calls_service_once_per_count(tmp_path, monkeypatch):
+    """cmd_run_ai_batch calls ResearchExecutionService.execute() once per batch item."""
     from src.cli import cmd_run_ai_batch
 
-    captured: dict = {}
-    original_init = AIStrategyGenerationService.__init__
+    called = [0]
 
-    def _spy_init(self, task_service, validator=None, executability_validator=None, max_executability_retries=1):
-        captured["ev"] = executability_validator
-        original_init(self, task_service, validator, executability_validator, max_executability_retries)
+    class _FakeService:
+        def execute(self, input, metadata=None):
+            called[0] += 1
+            from tests.test_ai_experiment_cli_v2 import _FakeResearchExecutionResult
+            return _FakeResearchExecutionResult()
 
-    with patch.object(AIStrategyGenerationService, "__init__", _spy_init):
-        with patch(
-            "src.llm.ai_research_pipeline.AIResearchPipeline.run",
-            return_value=_make_invalid_pipeline_result(),
-        ):
-            cmd_run_ai_batch(_batch_args(_minimal_corpus_file(tmp_path)))
-
-    ev = captured.get("ev")
-    assert ev is not None
-    assert type(ev) is StrategyExecutabilityValidator
+    monkeypatch.setattr("src.cli._build_research_execution_service", lambda _args: _FakeService())
+    cmd_run_ai_batch(_batch_args(_minimal_corpus_file(tmp_path), count=3))
+    assert called[0] == 3
 
 
 # ---------------------------------------------------------------------------
@@ -541,18 +512,27 @@ def test_invalid_after_retry_errors_preserved(tmp_path):
     assert "Retry candidate:" in all_errors
 
 
-def test_invalid_after_retry_cli_experiment_exits_nonzero(tmp_path):
-    """cmd_run_ai_experiment returns non-zero when strategy is invalid after retry."""
+def test_invalid_pipeline_result_cli_experiment_exits_nonzero(tmp_path, monkeypatch):
+    """cmd_run_ai_experiment returns non-zero when ResearchExecutionService reports errors."""
     from src.cli import cmd_run_ai_experiment
 
-    # Patch pipeline.run to return an invalid (strategy-failed) result
-    with patch(
-        "src.llm.ai_research_pipeline.AIResearchPipeline.run",
-        return_value=_make_invalid_pipeline_result(),
-    ):
-        args = _experiment_args(_minimal_corpus_file(tmp_path))
-        exit_code = cmd_run_ai_experiment(args)
+    class _InvalidService:
+        def execute(self, input, metadata=None):
+            from tests.test_ai_experiment_cli_v2 import (
+                _FakePipelineRun,
+                _FakeResearchExecutionResult,
+            )
+            return _FakeResearchExecutionResult(
+                pipeline_run=_FakePipelineRun(),
+                execution_result=None,
+                score_result=None,
+                analysis_report=None,
+                errors=["pipeline failed: invalid research candidate"],
+            )
 
+    monkeypatch.setattr("src.cli._build_research_execution_service", lambda _args: _InvalidService())
+    args = _experiment_args(_minimal_corpus_file(tmp_path))
+    exit_code = cmd_run_ai_experiment(args)
     assert exit_code == 1
 
 

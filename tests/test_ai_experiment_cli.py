@@ -68,12 +68,20 @@ _VALID_STRATEGY_JSON: str = json.dumps({
 
 
 class _FullFixedProvider(LLMProvider):
-    """Returns canned JSON matched to prompt_type in request metadata."""
+    """Returns canned JSON matched to prompt_type in request metadata.
+
+    hypothesis_generation → canned hypothesis JSON
+    research_candidate_generation → delegates to MockLLMProvider (v2 pipeline)
+    strategy_generation → canned v1 strategy JSON (v1 path only; no longer used by CLI)
+    """
 
     def complete(self, request: LLMRequest) -> LLMResponse:
+        from src.llm.mock_provider import MockLLMProvider
         prompt_type = request.metadata.get("prompt_type", "")
         if prompt_type == "hypothesis_generation":
             return LLMResponse(content=_HYPOTHESIS_JSON, model="test")
+        if prompt_type == "research_candidate_generation":
+            return MockLLMProvider().complete(request)
         if prompt_type == "strategy_generation":
             return LLMResponse(content=_VALID_STRATEGY_JSON, model="test")
         raise ValueError(f"Unknown prompt_type: {prompt_type!r}")
@@ -96,6 +104,7 @@ def _make_args(**overrides) -> argparse.Namespace:
         benchmark_return=None,
         backtest_mode="simulated",
         workspace_dir="lean-workspace",
+        store_dir="/tmp/foundry_test_pipeline_runs",
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -238,19 +247,20 @@ def test_invalid_corpus_json_prints_error(tmp_path, capsys):
 
 
 # ---------------------------------------------------------------------------
-# Mock provider path — produces invalid strategy candidate → exit 1
+# Mock provider path — v2 pipeline produces valid result
 # ---------------------------------------------------------------------------
 
 
-def test_mock_provider_path_exits_nonzero():
+def test_mock_provider_path_exits_zero():
+    # v2: MockLLMProvider handles research_candidate_generation → valid result
     rc = cmd_run_ai_experiment(_make_args())
-    assert rc == 1
+    assert rc == 0
 
 
-def test_mock_provider_prints_invalid_in_summary(capsys):
+def test_mock_provider_prints_valid_in_summary(capsys):
     cmd_run_ai_experiment(_make_args())
     out, _ = capsys.readouterr()
-    assert "INVALID" in out
+    assert "VALID" in out
 
 
 def test_mock_provider_prints_provider_name(capsys):
@@ -265,16 +275,18 @@ def test_mock_provider_prints_hypothesis_label(capsys):
     assert "Hypothesis" in out
 
 
-def test_mock_provider_prints_errors_section(capsys):
+def test_mock_provider_no_errors_section(capsys):
+    # v2: mock provider produces valid result → no errors section printed
     cmd_run_ai_experiment(_make_args())
     out, _ = capsys.readouterr()
-    assert "Error" in out
+    assert "Errors" not in out
 
 
-def test_mock_provider_does_not_write_output_spec(tmp_path):
+def test_mock_provider_writes_output_spec(tmp_path):
+    # v2: mock provider produces valid strategy → spec IS written
     spec_path = tmp_path / "spec.json"
-    cmd_run_ai_experiment(_make_args(output_spec=str(spec_path)))
-    assert not spec_path.exists()
+    cmd_run_ai_experiment(_make_args(output_spec=str(spec_path), store_dir=str(tmp_path / "store")))
+    assert spec_path.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -299,7 +311,8 @@ def test_valid_result_prints_strategy_name(monkeypatch, capsys):
     monkeypatch.setattr("src.cli._build_llm_provider", lambda _: _FullFixedProvider())
     cmd_run_ai_experiment(_make_args())
     out, _ = capsys.readouterr()
-    assert "momentum-v1" in out
+    # v2 uses MockLLMProvider for research_candidate_generation → mock RC name
+    assert "mock-momentum-252-v1" in out
 
 
 def test_valid_result_prints_strategy_id(monkeypatch, capsys):
@@ -321,8 +334,9 @@ def test_valid_result_output_is_parseable_json(tmp_path, monkeypatch):
     out_path = tmp_path / "result.json"
     cmd_run_ai_experiment(_make_args(output=str(out_path)))
     data = json.loads(out_path.read_text())
-    assert "research_result" in data
-    assert "experiment_result" in data
+    # v2 output structure: pipeline_run and execution_result at root
+    assert "pipeline_run" in data
+    assert "execution_result" in data
 
 
 def test_valid_result_output_contains_strategy_spec(tmp_path, monkeypatch):
@@ -330,8 +344,10 @@ def test_valid_result_output_contains_strategy_spec(tmp_path, monkeypatch):
     out_path = tmp_path / "result.json"
     cmd_run_ai_experiment(_make_args(output=str(out_path)))
     data = json.loads(out_path.read_text())
-    assert data["strategy_spec"] is not None
-    assert data["strategy_spec"]["name"] == "momentum-v1"
+    # v2: strategy_spec is nested under pipeline_run.result
+    spec = data["pipeline_run"]["result"]["strategy_spec"]
+    assert spec is not None
+    assert spec["name"] == "mock-momentum-252-v1"
 
 
 def test_valid_result_writes_output_spec(tmp_path, monkeypatch):
@@ -346,7 +362,8 @@ def test_valid_result_output_spec_has_strategy_name(tmp_path, monkeypatch):
     spec_path = tmp_path / "generated_strategy.json"
     cmd_run_ai_experiment(_make_args(output_spec=str(spec_path)))
     data = json.loads(spec_path.read_text())
-    assert data["name"] == "momentum-v1"
+    # v2 uses MockLLMProvider canned RC → "mock-momentum-252-v1"
+    assert data["name"] == "mock-momentum-252-v1"
 
 
 def test_valid_result_output_spec_is_valid_strategy_spec(tmp_path, monkeypatch):
@@ -355,7 +372,7 @@ def test_valid_result_output_spec_is_valid_strategy_spec(tmp_path, monkeypatch):
     cmd_run_ai_experiment(_make_args(output_spec=str(spec_path)))
     from src.strategies import load_strategy_spec
     spec = load_strategy_spec(spec_path)
-    assert spec.name == "momentum-v1"
+    assert spec.name == "mock-momentum-252-v1"
 
 
 def test_output_not_written_when_not_requested(tmp_path, monkeypatch):
@@ -403,8 +420,8 @@ def test_no_api_key_required_for_mock_provider():
     backup = os.environ.pop("ANTHROPIC_API_KEY", None)
     try:
         rc = cmd_run_ai_experiment(_make_args(provider="mock"))
-        # rc is 1 (invalid strategy), not a key-related failure
-        assert rc == 1
+        # v2: mock provider produces valid result, not a key error
+        assert rc == 0
     finally:
         if backup is not None:
             os.environ["ANTHROPIC_API_KEY"] = backup

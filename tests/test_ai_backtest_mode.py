@@ -91,11 +91,15 @@ class _CountingBacktestRunner(BacktestRunner):
 
 
 class _FullFixedProvider(LLMProvider):
-    """Returns canned JSON matched to prompt_type in request metadata."""
+    """Returns canned JSON matched to prompt_type in request metadata.
+
+    Delegates hypothesis_generation and research_candidate_generation to
+    MockLLMProvider (v2 pipeline uses both; v1 used strategy_generation).
+    """
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         pt = request.metadata.get("prompt_type", "")
-        if pt == "hypothesis_generation":
+        if pt in ("hypothesis_generation", "research_candidate_generation"):
             return MockLLMProvider().complete(request)
         if pt == "strategy_generation":
             return LLMResponse(content=_VALID_STRATEGY_JSON, model="test")
@@ -120,6 +124,7 @@ def _exp_args(**overrides) -> argparse.Namespace:
         benchmark_return=None,
         backtest_mode="simulated",
         workspace_dir="lean-workspace",
+        store_dir="/tmp/foundry_test_pipeline_runs",
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -138,6 +143,7 @@ def _batch_args(**overrides) -> argparse.Namespace:
         benchmark_return=None,
         backtest_mode="simulated",
         workspace_dir="lean-workspace",
+        store_dir="/tmp/foundry_test_pipeline_runs",
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -315,9 +321,10 @@ def test_build_ai_backtest_runner_real_mode_calls_real_builder(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_simulated_mode_experiment_exits_nonzero_with_mock_provider():
+def test_simulated_mode_experiment_exits_zero_with_mock_provider():
+    # v2 pipeline: MockLLMProvider handles research_candidate_generation → valid strategy
     rc = cmd_run_ai_experiment(_exp_args(backtest_mode="simulated"))
-    assert rc == 1  # mock provider → invalid strategy
+    assert rc == 0
 
 
 def test_simulated_mode_experiment_exits_zero_with_fixed_provider(monkeypatch):
@@ -370,22 +377,21 @@ def test_real_mode_experiment_no_docker_call(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_invalid_strategy_does_not_call_backtest_simulated(monkeypatch):
+def test_valid_strategy_calls_backtest_simulated(monkeypatch):
     counting_runner = _CountingBacktestRunner()
     monkeypatch.setattr("src.cli._build_simulated_backtest_runner",
                         lambda: counting_runner)
-    # mock provider → invalid strategy → backtest runner skipped
+    # v2 pipeline: MockLLMProvider produces a valid strategy → backtest IS called
     cmd_run_ai_experiment(_exp_args(backtest_mode="simulated"))
-    assert counting_runner.call_count == 0
+    assert counting_runner.call_count >= 1
 
 
-def test_invalid_strategy_does_not_call_backtest_real(monkeypatch):
+def test_valid_strategy_calls_backtest_real(monkeypatch):
     counting_runner = _CountingBacktestRunner()
     monkeypatch.setattr("src.cli._build_real_backtest_runner", lambda _: counting_runner)
-    # mock provider → invalid strategy, even in real mode the pipeline never
-    # reaches ExperimentRunner when research fails validation
+    # v2 pipeline: MockLLMProvider produces a valid strategy → backtest IS called
     cmd_run_ai_experiment(_exp_args(backtest_mode="real"))
-    assert counting_runner.call_count == 0
+    assert counting_runner.call_count >= 1
 
 
 # ---------------------------------------------------------------------------
@@ -393,9 +399,10 @@ def test_invalid_strategy_does_not_call_backtest_real(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_simulated_mode_batch_exits_nonzero_with_mock_provider():
+def test_simulated_mode_batch_exits_zero_with_mock_provider():
+    # v2 pipeline: MockLLMProvider handles research_candidate_generation → valid results
     rc = cmd_run_ai_batch(_batch_args(backtest_mode="simulated"))
-    assert rc == 1  # mock → all invalid → exit 1
+    assert rc == 0
 
 
 def test_simulated_mode_batch_exits_zero_with_fixed_provider(monkeypatch):
