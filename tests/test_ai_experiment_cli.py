@@ -312,7 +312,7 @@ def test_valid_result_prints_strategy_name(monkeypatch, capsys):
     cmd_run_ai_experiment(_make_args())
     out, _ = capsys.readouterr()
     # v2 uses MockLLMProvider for research_candidate_generation → mock RC name
-    assert "mock-momentum-252-v1" in out
+    assert "mock-momentum-rsi-atr-v1" in out
 
 
 def test_valid_result_prints_strategy_id(monkeypatch, capsys):
@@ -347,7 +347,7 @@ def test_valid_result_output_contains_strategy_spec(tmp_path, monkeypatch):
     # v2: strategy_spec is nested under pipeline_run.result
     spec = data["pipeline_run"]["result"]["strategy_spec"]
     assert spec is not None
-    assert spec["name"] == "mock-momentum-252-v1"
+    assert spec["name"] == "mock-momentum-rsi-atr-v1"
 
 
 def test_valid_result_writes_output_spec(tmp_path, monkeypatch):
@@ -362,8 +362,8 @@ def test_valid_result_output_spec_has_strategy_name(tmp_path, monkeypatch):
     spec_path = tmp_path / "generated_strategy.json"
     cmd_run_ai_experiment(_make_args(output_spec=str(spec_path)))
     data = json.loads(spec_path.read_text())
-    # v2 uses MockLLMProvider canned RC → "mock-momentum-252-v1"
-    assert data["name"] == "mock-momentum-252-v1"
+    # v2 uses MockLLMProvider canned RC → "mock-momentum-rsi-atr-v1"
+    assert data["name"] == "mock-momentum-rsi-atr-v1"
 
 
 def test_valid_result_output_spec_is_valid_strategy_spec(tmp_path, monkeypatch):
@@ -372,7 +372,7 @@ def test_valid_result_output_spec_is_valid_strategy_spec(tmp_path, monkeypatch):
     cmd_run_ai_experiment(_make_args(output_spec=str(spec_path)))
     from src.strategies import load_strategy_spec
     spec = load_strategy_spec(spec_path)
-    assert spec.name == "mock-momentum-252-v1"
+    assert spec.name == "mock-momentum-rsi-atr-v1"
 
 
 def test_output_not_written_when_not_requested(tmp_path, monkeypatch):

@@ -164,10 +164,10 @@ _RESEARCH_CANDIDATE_GENERATION_SYSTEM = (
     "{\n"
     '  "id"              : string  — generate a UUID v4 string '
     '(e.g. "550e8400-e29b-41d4-a716-446655440000")\n'
-    '  "name"            : string  — short kebab-case slug (e.g. "momentum-252-v1")\n'
+    '  "name"            : string  — short kebab-case slug (e.g. "momentum-rsi-v1")\n'
     '  "description"     : string  — one or two sentences describing the strategy\n'
     '  "status"          : string  — use "draft"\n'
-    '  "tags"            : array   — list of tag strings (e.g. ["momentum", "equity"])\n'
+    '  "tags"            : array   — list of tag strings (e.g. ["momentum", "equity", "trend"])\n'
     '  "notes"           : array   — list of free-text note strings\n'
     '  "hypothesis"      : object  — ResearchHypothesis (schema below)\n'
     '  "alpha_model"     : object  — AlphaModel (schema below)\n'
@@ -185,25 +185,43 @@ _RESEARCH_CANDIDATE_GENERATION_SYSTEM = (
     "}\n\n"
     "## AlphaModel schema\n\n"
     "{\n"
-    '  "name"            : string — identifier (e.g. "momentum-alpha")\n'
+    '  "name"            : string — identifier (e.g. "momentum-rsi-alpha")\n'
     '  "description"     : string — what this model does\n'
-    '  "factors"         : array  — EXACTLY ONE AlphaFactor object (v1: one factor only)\n'
+    '  "factors"         : array  — 1 to 5 AlphaFactor objects; weights must sum to 1.0\n'
     '  "score_method"    : string — MUST be "weighted_sum"\n'
     '  "entry_threshold" : number — enter when composite score exceeds this; '
     "must be strictly greater than exit_threshold\n"
     '  "exit_threshold"  : number — exit when score falls below this\n'
     "}\n\n"
-    "## AlphaFactor schema (include EXACTLY ONE in factors)\n\n"
+    "## Factor Families\n\n"
+    "Choose factors from the executable families. Mixed-family models are allowed.\n\n"
+    "  Trend (executable):          momentum, return_lookback, sma_distance\n"
+    "  Mean Reversion (executable): rsi\n"
+    "  Volatility (executable):     historical_volatility, atr\n\n"
+    "  Research-only (do NOT use for executable candidates):\n"
+    "    volatility, mean_reversion, volume_surprise\n\n"
+    "## AlphaFactor schema\n\n"
     "{\n"
     '  "name"        : string  — human-readable identifier (e.g. "252d-momentum")\n'
-    '  "factor_type" : string  — MUST be one of: "momentum", "return_lookback", "sma_distance"\n'
-    '                           DO NOT use: "volatility", "mean_reversion", "rsi", '
-    '"volume_surprise" — these are not supported in v1\n'
+    '  "factor_type" : string  — MUST be one of the executable types:\n'
+    '                           "momentum", "return_lookback", "sma_distance",\n'
+    '                           "rsi", "historical_volatility", "atr"\n'
+    '                           DO NOT use: "volatility", "mean_reversion", "volume_surprise"\n'
+    '                           — these are research-only and cannot be compiled\n'
     '  "lookback"    : integer — lookback window in bars; must be > 0\n'
-    '  "weight"      : number  — factor weight; must not be 0\n'
+    '  "weight"      : number  — factor weight; must not be 0; all weights must sum to 1.0\n'
     '  "direction"   : string  — "positive" if higher scores are bullish, '
     '"negative" if lower scores are bullish\n'
+    '  "parameters"  : object  — optional per-factor parameters (see below)\n'
     "}\n\n"
+    "## AlphaFactor parameters by type\n\n"
+    "  rsi:\n"
+    '    "oversold"   : number — RSI level considered oversold; must be in (0, 50) (default: 30)\n'
+    '    "overbought" : number — RSI level considered overbought; must be in (50, 100) (default: 70)\n\n'
+    "  historical_volatility:\n"
+    "    (no additional parameters required; lookback controls the window)\n\n"
+    "  atr:\n"
+    '    "multiplier" : number — ATR band multiplier; must be > 0 (default: 2.0)\n\n'
     "## PortfolioModel schema\n\n"
     "{\n"
     '  "name"                : string  — model identifier\n'
@@ -258,10 +276,12 @@ _RESEARCH_CANDIDATE_GENERATION_SYSTEM = (
     '  "value" : number — 0 for none; basis points (0-1000) for fixed_bps; '
     "fraction (0-1) for percent_of_notional\n"
     "}\n\n"
-    "## Hard constraints (v1)\n\n"
-    "- factor_type: use ONLY 'momentum', 'return_lookback', or 'sma_distance'.\n"
-    "  DO NOT use 'volatility', 'mean_reversion', 'rsi', or 'volume_surprise'.\n"
-    "- factors: include EXACTLY ONE factor object.\n"
+    "## Hard constraints\n\n"
+    "- factor_type: use ONLY executable types: "
+    "'momentum', 'return_lookback', 'sma_distance', 'rsi', 'historical_volatility', 'atr'.\n"
+    "  DO NOT use research-only types: 'volatility', 'mean_reversion', 'volume_surprise'.\n"
+    "- factors: include 1 to 5 factor objects. Weights must sum to 1.0.\n"
+    "- No duplicate factors: two factors with the same factor_type AND same lookback are not allowed.\n"
     "- entry_threshold must be strictly greater than exit_threshold.\n"
     "- execution frequency MUST be 'daily'.\n"
     "- long_only MUST be true.\n"

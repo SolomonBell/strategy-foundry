@@ -667,3 +667,88 @@ def test_strategy_system_mentions_all_three_signal_patterns(default_strategy_sys
     assert "sma_<integer>" in text or "sma_<n>" in text or "sma_<lookback>" in text
     assert "return_<integer>" in text or "return_<n>" in text or "return_" in text
     assert "momentum_<integer>" in text or "momentum_<n>" in text or "momentum_" in text
+
+
+# ---------------------------------------------------------------------------
+# Phase 18C: Research candidate generation prompt — factor families & multi-factor
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def rc_system(builder) -> str:
+    req = builder.build_research_candidate_generation_request(
+        StrategyGenerationInput(hypothesis="momentum predicts returns")
+    )
+    return req.messages[0].content
+
+
+def test_rc_system_mentions_rsi(rc_system):
+    assert "rsi" in rc_system
+
+
+def test_rc_system_mentions_historical_volatility(rc_system):
+    assert "historical_volatility" in rc_system
+
+
+def test_rc_system_mentions_atr(rc_system):
+    assert "atr" in rc_system
+
+
+def test_rc_system_mentions_trend_family(rc_system):
+    assert "Trend" in rc_system or "trend" in rc_system
+
+
+def test_rc_system_mentions_mean_reversion_family(rc_system):
+    text = rc_system.lower()
+    assert "mean reversion" in text or "mean_reversion" in text
+
+
+def test_rc_system_mentions_volatility_family(rc_system):
+    assert "volatility" in rc_system.lower()
+
+
+def test_rc_system_labels_research_only_factors(rc_system):
+    text = rc_system.lower()
+    assert "research-only" in text or "research only" in text
+
+
+def test_rc_system_does_not_allow_volatility_as_executable(rc_system):
+    assert "DO NOT use" in rc_system
+    assert "volatility" in rc_system
+
+
+def test_rc_system_says_weights_must_sum_to_1(rc_system):
+    assert "sum to 1.0" in rc_system or "weights must sum" in rc_system
+
+
+def test_rc_system_allows_multiple_factors(rc_system):
+    assert "EXACTLY ONE factor" not in rc_system
+    assert "1 to 5" in rc_system or "multiple" in rc_system.lower()
+
+
+def test_rc_system_mentions_rsi_oversold_parameter(rc_system):
+    assert "oversold" in rc_system
+
+
+def test_rc_system_mentions_rsi_overbought_parameter(rc_system):
+    assert "overbought" in rc_system
+
+
+def test_rc_system_mentions_atr_multiplier_parameter(rc_system):
+    assert "multiplier" in rc_system
+
+
+def test_rc_system_prohibits_duplicate_factors(rc_system):
+    assert "duplicate" in rc_system
+
+
+def test_rc_system_is_distinct_from_hypothesis_prompt(builder, hypothesis_input):
+    rc_req = builder.build_research_candidate_generation_request(
+        StrategyGenerationInput(hypothesis="test")
+    )
+    hyp_req = builder.build_hypothesis_request(hypothesis_input)
+    assert rc_req.messages[0].content != hyp_req.messages[0].content
+
+
+def test_rc_system_mentions_parameters_field(rc_system):
+    assert "parameters" in rc_system

@@ -378,14 +378,13 @@ def test_rc_response_content_parses_as_research_candidate(provider, rc_request):
     resp = provider.complete(rc_request)
     candidate = ResearchCandidate.from_dict(json.loads(resp.content))
     assert isinstance(candidate, ResearchCandidate)
-    assert candidate.name == "mock-momentum-252-v1"
+    assert candidate.name == "mock-momentum-rsi-atr-v1"
 
 
-def test_rc_response_has_single_momentum_factor(provider, rc_request):
+def test_rc_response_has_three_factors(provider, rc_request):
     resp = provider.complete(rc_request)
     candidate = ResearchCandidate.from_dict(json.loads(resp.content))
-    assert len(candidate.alpha_model.factors) == 1
-    assert candidate.alpha_model.factors[0].factor_type.value == "momentum"
+    assert len(candidate.alpha_model.factors) == 3
 
 
 def test_rc_response_execution_frequency_is_daily(provider, rc_request):
@@ -439,7 +438,7 @@ def test_task_service_generate_research_candidate_with_mock():
     inp = StrategyGenerationInput(hypothesis="momentum predicts returns", universe=["SPY"])
     candidate = svc.generate_research_candidate(inp)
     assert isinstance(candidate, ResearchCandidate)
-    assert candidate.name == "mock-momentum-252-v1"
+    assert candidate.name == "mock-momentum-rsi-atr-v1"
 
 
 def test_ai_research_candidate_service_succeeds_with_mock():
@@ -454,7 +453,7 @@ def test_ai_research_candidate_service_succeeds_with_mock():
     result = svc.generate_research_candidate(inp)
     assert result.valid, result.errors
     assert result.candidate is not None
-    assert result.candidate.name == "mock-momentum-252-v1"
+    assert result.candidate.name == "mock-momentum-rsi-atr-v1"
 
 
 def test_ai_research_candidate_service_produces_strategy_spec_with_mock():
@@ -468,3 +467,88 @@ def test_ai_research_candidate_service_produces_strategy_spec_with_mock():
     inp = StrategyGenerationInput(hypothesis="momentum predicts returns", universe=["SPY"])
     result = svc.generate_research_candidate(inp)
     assert result.strategy_spec is not None
+
+
+# ---------------------------------------------------------------------------
+# Phase 18C: Multi-factor mock candidate — factor content and validation
+# ---------------------------------------------------------------------------
+
+
+def test_rc_mock_has_momentum_factor(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    types = [f.factor_type.value for f in candidate.alpha_model.factors]
+    assert "momentum" in types
+
+
+def test_rc_mock_has_rsi_factor(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    types = [f.factor_type.value for f in candidate.alpha_model.factors]
+    assert "rsi" in types
+
+
+def test_rc_mock_has_atr_factor(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    types = [f.factor_type.value for f in candidate.alpha_model.factors]
+    assert "atr" in types
+
+
+def test_rc_mock_weights_sum_to_1(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    total = sum(abs(f.weight) for f in candidate.alpha_model.factors)
+    assert abs(total - 1.0) < 0.01
+
+
+def test_rc_mock_candidate_validates_successfully(provider, rc_request):
+    from src.alpha.model import AlphaModelValidator
+
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    result = AlphaModelValidator().validate(candidate.alpha_model)
+    assert result.valid, result.errors
+
+
+def test_rc_mock_candidate_compiles_to_strategy_spec(provider, rc_request):
+    from src.research_candidate.adapter import ResearchCandidateToStrategySpecAdapter
+
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    spec = ResearchCandidateToStrategySpecAdapter().to_strategy_spec(candidate)
+    assert spec is not None
+
+
+def test_rc_mock_candidate_has_multiple_factor_families(provider, rc_request):
+    from src.alpha.families import factor_family
+
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    families = {factor_family(f.factor_type) for f in candidate.alpha_model.factors}
+    families.discard(None)
+    assert len(families) >= 2
+
+
+def test_rc_mock_rsi_factor_has_overbought_parameter(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    rsi_factors = [f for f in candidate.alpha_model.factors if f.factor_type.value == "rsi"]
+    assert rsi_factors
+    assert "overbought" in rsi_factors[0].parameters
+
+
+def test_rc_mock_rsi_factor_has_oversold_parameter(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    rsi_factors = [f for f in candidate.alpha_model.factors if f.factor_type.value == "rsi"]
+    assert rsi_factors
+    assert "oversold" in rsi_factors[0].parameters
+
+
+def test_rc_mock_atr_factor_has_multiplier_parameter(provider, rc_request):
+    resp = provider.complete(rc_request)
+    candidate = ResearchCandidate.from_dict(json.loads(resp.content))
+    atr_factors = [f for f in candidate.alpha_model.factors if f.factor_type.value == "atr"]
+    assert atr_factors
+    assert "multiplier" in atr_factors[0].parameters
