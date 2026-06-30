@@ -22,7 +22,9 @@ Classes:
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -100,12 +102,14 @@ class ResearchOptimizationLoopResult:
     """Outcome of a complete ResearchOptimizationLoop.run() call.
 
     Attributes:
-        iterations:           All iterations executed, in order.
-        best_candidate:       Candidate from the iteration with the highest
-                              sharpe_ratio; None if no successful executions.
+        iterations:            All iterations executed, in order.
+        best_candidate:        Candidate from the iteration with the highest
+                               sharpe_ratio; None if no successful executions.
         best_execution_result: Execution result paired with best_candidate.
-        errors:               Errors that caused early termination.
-        warnings:             Accumulated warnings from all iterations.
+        errors:                Errors that caused early termination.
+        warnings:              Accumulated warnings from all iterations.
+        id:                    Unique identifier for this result.
+        created_at:            UTC timestamp when the result was created.
     """
 
     iterations: list[ResearchOptimizationIteration]
@@ -113,6 +117,8 @@ class ResearchOptimizationLoopResult:
     best_execution_result: ResearchExecutionResult | None
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     @property
     def valid(self) -> bool:
@@ -121,6 +127,8 @@ class ResearchOptimizationLoopResult:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "id": self.id,
+            "created_at": self.created_at.isoformat(),
             "iterations": [it.to_dict() for it in self.iterations],
             "best_candidate": (
                 self.best_candidate.to_dict() if self.best_candidate is not None else None
@@ -142,6 +150,8 @@ class ResearchOptimizationLoopResult:
         bc_data = data.get("best_candidate")
         ber_data = data.get("best_execution_result")
         return cls(
+            id=data["id"],
+            created_at=datetime.fromisoformat(data["created_at"]),
             iterations=[
                 ResearchOptimizationIteration.from_dict(it)
                 for it in data.get("iterations", [])
