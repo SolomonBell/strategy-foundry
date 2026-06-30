@@ -382,14 +382,16 @@ def test_mean_reversion_factor_raises_value_error():
         _ADAPTER.to_strategy_spec(c)
 
 
-def test_rsi_factor_raises_value_error():
+def test_rsi_factor_converts_to_strategy_spec():
+    # RSI is now executable (Phase 18B)
     c = _candidate(
         alpha_model=_alpha_model(
             factors=[_alpha_factor(factor_type=AlphaFactorType.RSI)]
         )
     )
-    with pytest.raises(ValueError):
-        _ADAPTER.to_strategy_spec(c)
+    spec = _ADAPTER.to_strategy_spec(c)
+    assert spec is not None
+    assert spec.signals[0].name.startswith("rsi_")
 
 
 # ---------------------------------------------------------------------------

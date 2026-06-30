@@ -106,9 +106,14 @@ def test_factor_type_round_trip_from_value():
         assert QuantFactorType(ft.value) is ft
 
 
-def test_factor_type_all_four_members():
+def test_factor_type_includes_original_four():
     members = {ft.value for ft in QuantFactorType}
-    assert members == {"momentum", "sma_distance", "volatility", "return_lookback"}
+    assert {"momentum", "sma_distance", "volatility", "return_lookback"}.issubset(members)
+
+
+def test_factor_type_includes_phase18b_types():
+    members = {ft.value for ft in QuantFactorType}
+    assert {"rsi", "historical_volatility", "atr"}.issubset(members)
 
 
 # ---------------------------------------------------------------------------
