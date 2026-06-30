@@ -17,13 +17,34 @@ Works with any LLMProvider through LLMTaskService.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.llm.contracts import HypothesisPromptInput, HypothesisPromptOutput
 from src.llm.task_service import LLMTaskService
 from src.research.document import ResearchCorpus, ResearchDocument
 
+if TYPE_CHECKING:
+    from src.research_knowledge.knowledge_context import ResearchKnowledgeContext
+    from src.research_knowledge.knowledge_entry import ResearchKnowledgeEntry
+
 _CONTENT_EXCERPT_CHARS: int = 500
+
+
+def _build_knowledge_section(entries: list[ResearchKnowledgeEntry]) -> str:
+    """Format knowledge entries as a labeled prompt section."""
+    lines = ["## Previous Research Findings"]
+    for i, entry in enumerate(entries, start=1):
+        lines.append("")
+        lines.append(f"[FINDING {i}]")
+        lines.append(f"Title: {entry.title}")
+        lines.append(f"Summary: {entry.summary}")
+        lines.append(f"Confidence: {entry.confidence:.2f}")
+        if entry.tags:
+            lines.append(f"Tags: {', '.join(entry.tags)}")
+        if entry.supporting_evidence:
+            ev_parts = [f"{k}={v}" for k, v in sorted(entry.supporting_evidence.items())]
+            lines.append(f"Supporting Evidence: {', '.join(ev_parts)}")
+    return "\n".join(lines)
 
 
 @dataclass
@@ -79,8 +100,13 @@ class AIHypothesisService:
         print(result.hypothesis_output.hypothesis)
     """
 
-    def __init__(self, task_service: LLMTaskService) -> None:
+    def __init__(
+        self,
+        task_service: LLMTaskService,
+        knowledge_context: ResearchKnowledgeContext | None = None,
+    ) -> None:
         self._task_service = task_service
+        self._knowledge_context = knowledge_context
 
     def generate_hypothesis(
         self,
@@ -105,8 +131,14 @@ class AIHypothesisService:
         documents = corpus.documents
         warnings: list[str] = self._collect_warnings(documents)
 
+        research_context = self._build_research_context(documents)
+        if self._knowledge_context is not None:
+            entries = self._knowledge_context.build_context(corpus)
+            if entries:
+                research_context = research_context + "\n\n" + _build_knowledge_section(entries)
+
         prompt_input = HypothesisPromptInput(
-            research_context=self._build_research_context(documents),
+            research_context=research_context,
             universe=list(universe),
             constraints=dict(constraints) if constraints is not None else {},
             prior_failures=list(prior_failures) if prior_failures is not None else [],

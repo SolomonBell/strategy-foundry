@@ -42,6 +42,10 @@ _HYPOTHESIS_SYSTEM = (
     '  "expected_edge": "<description of the anticipated alpha source>",\n'
     '  "risks": ["<risk or failure condition>", ...]\n'
     "}\n\n"
+    "If the research context includes a '## Previous Research Findings' section:\n"
+    "- Build on successful strategies (high confidence, positive overall assessment).\n"
+    "- Avoid repeating approaches that failed or produced poor scores.\n"
+    "- Reference specific evidence (Sharpe ratios, CAGR, drawdown metrics) when forming your hypothesis.\n\n"
     "IMPORTANT: Return ONLY the raw JSON object above. "
     "Do not wrap it in markdown code fences (``` or ```json). "
     "Do not include any text, explanation, or prose before or after the JSON. "
