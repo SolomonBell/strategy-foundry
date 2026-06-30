@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from src.research_pipeline.research_pipeline_run import ResearchPipelineRun
@@ -210,6 +210,8 @@ class ResearchExecutionService:
         self,
         candidate: ResearchCandidate,
         metadata: dict[str, Any] | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> ResearchExecutionResult:
         """Execute a ResearchCandidate deterministically — no LLM call.
 
@@ -217,9 +219,16 @@ class ResearchExecutionService:
         wraps it in a synthetic ResearchPipelineRun (provenance only, no LLM pipeline
         was run), then delegates to stages 2–4 (backtest → score → analysis).
 
+        When *start_date* and *end_date* are both provided, the StrategySpec date
+        fields are overridden for the requested evaluation window.  Dates are split
+        80/20 into in-sample and out-of-sample sub-periods (required by StrategySpec
+        validation).
+
         Args:
-            candidate: The research candidate to execute.
-            metadata:  Optional key/value pairs forwarded to the pipeline run.
+            candidate:   The research candidate to execute.
+            metadata:    Optional key/value pairs forwarded to the pipeline run.
+            start_date:  Override: inclusive start of the evaluation window.
+            end_date:    Override: inclusive end of the evaluation window.
 
         Returns:
             ResearchExecutionResult.  If adapter conversion fails, an error
@@ -257,6 +266,9 @@ class ResearchExecutionService:
                 errors=[f"candidate-to-spec conversion failed: {exc}"],
                 warnings=warnings,
             )
+
+        if start_date is not None and end_date is not None:
+            strategy_spec = _override_spec_dates(strategy_spec, start_date, end_date)
 
         pipeline_result = ResearchPipelineResult(
             hypothesis=None,
@@ -360,3 +372,28 @@ def _backtest_completed(result: BacktestExecutionResult) -> bool:
     from src.backtesting.results import BacktestStatus
 
     return result.status == BacktestStatus.COMPLETED
+
+
+def _override_spec_dates(
+    spec: StrategySpec,
+    start_date: date,
+    end_date: date,
+) -> StrategySpec:
+    """Return a copy of *spec* with date fields overridden for one evaluation window.
+
+    Splits the window 80/20 into in-sample and out-of-sample sub-periods,
+    satisfying StrategySpec's requirement that out_of_sample_start > in_sample_end.
+    """
+    from dataclasses import replace as _dc_replace
+
+    period_days = (end_date - start_date).days
+    split_days = max(1, (period_days * 4) // 5)
+    in_sample_end = start_date + timedelta(days=split_days)
+    out_of_sample_start = in_sample_end + timedelta(days=1)
+    return _dc_replace(
+        spec,
+        in_sample_start=start_date,
+        in_sample_end=in_sample_end,
+        out_of_sample_start=out_of_sample_start,
+        out_of_sample_end=end_date,
+    )
