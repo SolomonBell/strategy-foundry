@@ -9,7 +9,7 @@ Coverage:
   - Mutable default isolation.
   - to_dict(): all fields, ISO datetime, nested serialization.
   - from_dict(): all fields, datetime reconstruction, nested deserialization.
-  - StrategySpec is always None after from_dict (existing project pattern).
+  - StrategySpec is restored from from_dict when present in serialized data.
   - Full to_dict/from_dict round-trip.
   - Two create() calls produce distinct ids.
   - created_at is timezone-aware UTC.
@@ -458,10 +458,11 @@ def test_from_dict_restores_result_candidate_name() -> None:
     assert restored.result.research_candidate.name == _CANDIDATE.name
 
 
-def test_from_dict_strategy_spec_always_none() -> None:
+def test_from_dict_strategy_spec_is_restored() -> None:
     run = ResearchPipelineRun.create(input=_input(), result=_valid_result())
     restored = ResearchPipelineRun.from_dict(run.to_dict())
-    assert restored.result.strategy_spec is None
+    assert restored.result.strategy_spec is not None
+    assert restored.result.strategy_spec.id == _SPEC.id
 
 
 def test_from_dict_restores_status() -> None:

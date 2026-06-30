@@ -88,10 +88,14 @@ class ResearchPipelineResult:
         research_candidate = (
             ResearchCandidate.from_dict(rc_data) if rc_data is not None else None
         )
+        spec_data = data.get("strategy_spec")
+        strategy_spec = (
+            StrategySpec.from_dict(spec_data) if spec_data is not None else None
+        )
         return cls(
             hypothesis=hypothesis,
             research_candidate=research_candidate,
-            strategy_spec=None,  # StrategySpec has no from_dict
+            strategy_spec=strategy_spec,
             errors=list(data.get("errors", [])),
             warnings=list(data.get("warnings", [])),
         )

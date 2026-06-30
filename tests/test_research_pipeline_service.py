@@ -424,14 +424,15 @@ def test_result_from_dict_candidate_none_when_absent() -> None:
     assert restored.research_candidate is None
 
 
-def test_result_from_dict_strategy_spec_always_none() -> None:
+def test_result_from_dict_strategy_spec_is_restored() -> None:
     r = ResearchPipelineResult(
         hypothesis=None,
         research_candidate=None,
         strategy_spec=_SPEC,
     )
     restored = ResearchPipelineResult.from_dict(r.to_dict())
-    assert restored.strategy_spec is None
+    assert restored.strategy_spec is not None
+    assert restored.strategy_spec.id == _SPEC.id
 
 
 def test_result_from_dict_restores_errors() -> None:

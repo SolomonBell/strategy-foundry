@@ -223,6 +223,50 @@ class StrategySpec:
     def to_dict(self) -> dict[str, Any]:
         return _to_serializable(dataclasses.asdict(self))
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> StrategySpec:
+        """Reconstruct a StrategySpec from its serialized dict.
+
+        Handles date/datetime parsing and SignalDefinition reconstruction.
+        Preserves stored id, created_at, and version for stable round-trips.
+
+        Raises:
+            KeyError: If a required field is missing.
+            ValueError: If field values fail StrategySpec validation.
+        """
+        signals = [
+            SignalDefinition(
+                name=s["name"],
+                description=s["description"],
+                lookback=s["lookback"],
+            )
+            for s in data.get("signals", [])
+        ]
+        return cls(
+            hypothesis_id=data["hypothesis_id"],
+            name=data["name"],
+            description=data["description"],
+            universe=data["universe"],
+            in_sample_start=date.fromisoformat(data["in_sample_start"]),
+            in_sample_end=date.fromisoformat(data["in_sample_end"]),
+            out_of_sample_start=date.fromisoformat(data["out_of_sample_start"]),
+            out_of_sample_end=date.fromisoformat(data["out_of_sample_end"]),
+            entry_rules=data["entry_rules"],
+            exit_rules=data["exit_rules"],
+            position_sizing=data["position_sizing"],
+            max_position_pct=data["max_position_pct"],
+            id=data["id"],
+            created_at=datetime.fromisoformat(data["created_at"]),
+            version=data.get("version", 1),
+            data_frequency=DataFrequency(data.get("data_frequency", "daily")),
+            benchmark=data.get("benchmark", "SPY"),
+            signals=signals,
+            stop_loss_pct=data.get("stop_loss_pct"),
+            max_drawdown_cutoff=data.get("max_drawdown_cutoff"),
+            rebalance_frequency=data.get("rebalance_frequency", "monthly"),
+            notes=data.get("notes"),
+        )
+
 
 @dataclass
 class GeneratedStrategy:

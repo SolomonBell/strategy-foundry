@@ -335,12 +335,13 @@ def test_load_restores_candidate_name(tmp_path: Path) -> None:
     assert loaded.result.research_candidate.name == _CANDIDATE.name
 
 
-def test_load_strategy_spec_is_none(tmp_path: Path) -> None:
+def test_load_strategy_spec_is_restored(tmp_path: Path) -> None:
     store = ResearchPipelineStore(tmp_path)
     run = _make_run(result=_valid_result())
     store.save(run)
     loaded = store.load(run.id)
-    assert loaded.result.strategy_spec is None
+    assert loaded.result.strategy_spec is not None
+    assert loaded.result.strategy_spec.id == _SPEC.id
 
 
 def test_load_created_at_preserved(tmp_path: Path) -> None:
