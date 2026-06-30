@@ -1,8 +1,7 @@
 """Tests for src/llm/batch_inspector.py — inspect_batch and helpers.
 
-All tests are deterministic (no LLM calls, no network).  Where real
-AIExperimentRunResult objects are needed the tests reuse the same full-stack
-helpers from test_ai_batch_runner to keep behaviour grounded in reality.
+All tests are deterministic (no LLM calls, no network).  Test fixtures are
+built directly from data types rather than running the v1 pipeline stack.
 """
 
 from __future__ import annotations
@@ -11,14 +10,11 @@ import json
 
 import pytest
 
-from src.backtesting.results import BacktestExecutionResult, BacktestStatus
-from src.core.models import StrategySpec
-from src.experiments.experiment_runner import ExperimentRunner
 from src.llm.ai_batch_runner import AIBatchRunItem, AIBatchRunResult
-from src.llm.ai_experiment_runner import AIExperimentRunResult, AIExperimentRunner
-from src.llm.ai_hypothesis_service import AIHypothesisService
-from src.llm.ai_research_pipeline import AIResearchPipeline
-from src.llm.ai_strategy_service import AIStrategyGenerationService
+from src.llm.ai_experiment_runner import AIExperimentRunResult
+from src.llm.ai_hypothesis_service import AIHypothesisGenerationResult
+from src.llm.ai_research_pipeline import AIResearchPipelineResult
+from src.llm.ai_strategy_service import AIStrategyGenerationResult
 from src.llm.batch_inspector import (
     DiversityLevel,
     DiversityStats,
@@ -33,15 +29,18 @@ from src.llm.batch_inspector import (
     _unique_nonempty,
     inspect_batch,
 )
-from src.llm.mock_provider import MockLLMProvider
+from src.llm.contracts import (
+    HypothesisPromptInput,
+    HypothesisPromptOutput,
+    StrategyGenerationInput,
+)
 from src.llm.provider import LLMProvider, LLMRequest, LLMResponse
+from src.llm.strategy_candidate_validator import StrategyCandidateValidator
 from src.llm.task_service import LLMTaskService
-from src.pipeline.interfaces import BacktestRunner
-from src.research.document import ResearchCorpus, ResearchDocument, ResearchDocumentType
 
 
 # ---------------------------------------------------------------------------
-# Shared test-double infrastructure (mirrors test_ai_batch_runner.py)
+# Strategy JSON fixtures
 # ---------------------------------------------------------------------------
 
 _VALID_STRATEGY_JSON_A: str = json.dumps({
@@ -94,90 +93,89 @@ _VALID_STRATEGY_JSON_B: str = json.dumps({
     "risks": ["trend risk"],
 })
 
+_INVALID_STRATEGY_JSON: str = '{"strategy_spec_candidate": {}}'
 
-class _FixedLLMProvider(LLMProvider):
+
+# ---------------------------------------------------------------------------
+# Fixture construction helpers (no v1 runner stack)
+# ---------------------------------------------------------------------------
+
+
+class _FixedStrategyProvider(LLMProvider):
+    """Returns a fixed strategy JSON string for any LLM request."""
+
     def __init__(self, strategy_json: str) -> None:
         self._strategy_json = strategy_json
 
     def complete(self, request: LLMRequest) -> LLMResponse:
-        pt = request.metadata.get("prompt_type", "")
-        if pt == "hypothesis_generation":
-            return MockLLMProvider().complete(request)
-        if pt == "strategy_generation":
-            return LLMResponse(content=self._strategy_json, model="fixed")
-        raise ValueError(f"Unknown prompt_type: {pt!r}")
+        return LLMResponse(content=self._strategy_json, model="fixed")
 
 
-class _FixedBacktestRunner(BacktestRunner):
-    def __init__(self, *, cagr: float = 8.0, sharpe: float = 0.9, drawdown: float = 15.0) -> None:
-        self._cagr = cagr
-        self._sharpe = sharpe
-        self._drawdown = drawdown
-
-    def run(self, spec: StrategySpec) -> BacktestExecutionResult:
-        return BacktestExecutionResult(
-            engine_name="fake",
-            strategy_name=spec.name,
-            status=BacktestStatus.COMPLETED,
-            metrics={
-                "total_trades": 20.0,
-                "cagr_pct": self._cagr,
-                "sharpe_ratio": self._sharpe,
-                "max_drawdown_pct": self._drawdown,
-                "net_profit_pct": self._cagr * 5.0,
-            },
-            warnings=[],
-        )
-
-
-def _default_corpus() -> ResearchCorpus:
-    c = ResearchCorpus()
-    c.add(ResearchDocument(
-        title="Momentum Revisited",
-        document_type=ResearchDocumentType.ACADEMIC_PAPER,
-        source="arXiv:2301.00001",
-        content="Momentum strategies in large-cap equities.",
-        symbols=["SPY"],
-    ))
-    return c
-
-
-def _make_ai_runner(strategy_json: str, *, cagr: float = 8.0) -> AIExperimentRunner:
-    task_svc = LLMTaskService(provider=_FixedLLMProvider(strategy_json))
-    pipeline = AIResearchPipeline(
-        hypothesis_service=AIHypothesisService(
-            task_service=LLMTaskService(provider=MockLLMProvider())
+def _build_hypothesis_result(
+    hypothesis_text: str = "Momentum in large-cap equities persists.",
+) -> AIHypothesisGenerationResult:
+    return AIHypothesisGenerationResult(
+        prompt_input=HypothesisPromptInput(research_context="test"),
+        hypothesis_output=HypothesisPromptOutput(
+            hypothesis=hypothesis_text,
+            rationale="trend following edge",
+            expected_edge="momentum premium",
+            risks=[],
         ),
-        strategy_service=AIStrategyGenerationService(task_service=task_svc),
-    )
-    return AIExperimentRunner(
-        research_pipeline=pipeline,
-        experiment_runner=ExperimentRunner(backtest_runner=_FixedBacktestRunner(cagr=cagr)),
+        source_document_ids=[],
+        warnings=[],
     )
 
 
-def _valid_result_a(*, cagr: float = 8.0) -> AIExperimentRunResult:
-    return _make_ai_runner(_VALID_STRATEGY_JSON_A, cagr=cagr).run(
-        _default_corpus(), universe=["SPY"]
+def _build_strategy_result(strategy_json: str) -> AIStrategyGenerationResult:
+    task_svc = LLMTaskService(provider=_FixedStrategyProvider(strategy_json))
+    llm_output = task_svc.generate_strategy(StrategyGenerationInput(hypothesis="test"))
+    validation = StrategyCandidateValidator().validate(llm_output)
+    return AIStrategyGenerationResult(
+        llm_output=llm_output,
+        validation_result=validation,
+        strategy_spec=validation.strategy_spec,
+        errors=list(validation.errors),
+        warnings=list(validation.warnings),
     )
+
+
+def _build_experiment_result(
+    strategy_json: str,
+    *,
+    hypothesis_text: str = "Momentum in large-cap equities persists.",
+) -> AIExperimentRunResult:
+    strat = _build_strategy_result(strategy_json)
+    hyp = _build_hypothesis_result(hypothesis_text)
+    pipeline = AIResearchPipelineResult(
+        hypothesis_result=hyp,
+        strategy_result=strat,
+        strategy_spec=strat.strategy_spec,
+        errors=list(strat.errors),
+        warnings=[],
+    )
+    return AIExperimentRunResult(
+        research_result=pipeline,
+        experiment_result=None,
+        strategy_spec=strat.strategy_spec,
+        errors=list(strat.errors),
+        warnings=[],
+    )
+
+
+def _valid_result_a() -> AIExperimentRunResult:
+    return _build_experiment_result(_VALID_STRATEGY_JSON_A)
 
 
 def _valid_result_b() -> AIExperimentRunResult:
-    return _make_ai_runner(_VALID_STRATEGY_JSON_B).run(
-        _default_corpus(), universe=["QQQ"]
+    return _build_experiment_result(
+        _VALID_STRATEGY_JSON_B,
+        hypothesis_text="Mean reversion in equities generates alpha.",
     )
 
 
 def _invalid_result() -> AIExperimentRunResult:
-    task_svc = LLMTaskService(provider=MockLLMProvider())
-    pipeline = AIResearchPipeline(
-        hypothesis_service=AIHypothesisService(task_service=task_svc),
-        strategy_service=AIStrategyGenerationService(task_service=task_svc),
-    )
-    return AIExperimentRunner(
-        research_pipeline=pipeline,
-        experiment_runner=ExperimentRunner(backtest_runner=_FixedBacktestRunner()),
-    ).run(_default_corpus(), universe=["SPY"])
+    return _build_experiment_result(_INVALID_STRATEGY_JSON)
 
 
 def _make_item(
@@ -444,8 +442,6 @@ def test_all_valid_scores_computed():
 
 
 def test_all_valid_different_strategies_not_low():
-    # Both use MockLLMProvider for hypothesis → same hypothesis text → MEDIUM at worst.
-    # Unique names, entry/exit rules, and signals guarantee it's not LOW.
     a = _valid_result_a()
     b = _valid_result_b()
     items = [
@@ -492,7 +488,6 @@ def test_mixed_valid_count():
 
 
 def test_mixed_invalid_hypothesis_included_in_stats():
-    # invalid items still produce hypotheses → should be reflected in all_hypotheses
     inv = _invalid_result()
     a = _valid_result_a()
     items = [
@@ -536,7 +531,7 @@ def test_duplicate_names_lowers_assessment():
 
 
 def test_duplicate_hypotheses_appear_in_stats():
-    # Both A results come from MockLLMProvider → same hypothesis
+    # Both use the same hypothesis text → duplicate
     a1 = _valid_result_a()
     a2 = _valid_result_a()
     items = [

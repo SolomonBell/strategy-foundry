@@ -1,8 +1,8 @@
 """Tests for the inspect-ai-batch CLI command.
 
 All tests call cmd_inspect_ai_batch() directly (not via subprocess).
-Batch result fixtures are built by running the real AI stack with fixed
-LLM providers, serialised to temp JSON files — no network calls made.
+Batch result fixtures are built directly from data types, serialised to
+temp JSON files — no network calls made.
 """
 
 from __future__ import annotations
@@ -11,26 +11,26 @@ import argparse
 import json
 from pathlib import Path
 
-from src.backtesting.results import BacktestExecutionResult, BacktestStatus
 from src.cli import cmd_inspect_ai_batch
-from src.core.models import StrategySpec
-from src.experiments.experiment_runner import ExperimentRunner
-from src.llm.ai_batch_runner import AIBatchResearchRunner, AIBatchRunItem, AIBatchRunResult
-from src.llm.ai_experiment_runner import AIExperimentRunner
-from src.llm.ai_hypothesis_service import AIHypothesisService
-from src.llm.ai_research_pipeline import AIResearchPipeline
-from src.llm.ai_strategy_service import AIStrategyGenerationService
-from src.llm.mock_provider import MockLLMProvider
+from src.llm.ai_batch_runner import AIBatchRunItem, AIBatchRunResult
+from src.llm.ai_experiment_runner import AIExperimentRunResult
+from src.llm.ai_hypothesis_service import AIHypothesisGenerationResult
+from src.llm.ai_research_pipeline import AIResearchPipelineResult
+from src.llm.ai_strategy_service import AIStrategyGenerationResult
+from src.llm.contracts import (
+    HypothesisPromptInput,
+    HypothesisPromptOutput,
+    StrategyGenerationInput,
+)
 from src.llm.provider import LLMProvider, LLMRequest, LLMResponse
+from src.llm.strategy_candidate_validator import StrategyCandidateValidator
 from src.llm.task_service import LLMTaskService
-from src.pipeline.interfaces import BacktestRunner
-from src.research.document import ResearchCorpus, ResearchDocument, ResearchDocumentType
 
 PROJECT_ROOT = Path(__file__).parent.parent
 
 
 # ---------------------------------------------------------------------------
-# Test-double infrastructure (same pattern as test_ai_batch_runner.py)
+# Strategy JSON fixture
 # ---------------------------------------------------------------------------
 
 _VALID_STRATEGY_JSON: str = json.dumps({
@@ -59,83 +59,87 @@ _VALID_STRATEGY_JSON: str = json.dumps({
 })
 
 
+# ---------------------------------------------------------------------------
+# Fixture construction helpers (no v1 runner stack)
+# ---------------------------------------------------------------------------
+
+
 class _FixedStrategyProvider(LLMProvider):
-    """Returns fixed hypothesis from MockLLMProvider, fixed strategy JSON."""
+    """Returns a fixed strategy JSON string for any LLM request."""
 
     def complete(self, request: LLMRequest) -> LLMResponse:
-        pt = request.metadata.get("prompt_type", "")
-        if pt == "hypothesis_generation":
-            return MockLLMProvider().complete(request)
-        if pt == "strategy_generation":
-            return LLMResponse(content=_VALID_STRATEGY_JSON, model="fixed")
-        raise ValueError(f"Unknown prompt_type: {pt!r}")
+        return LLMResponse(content=_VALID_STRATEGY_JSON, model="fixed")
 
 
-class _FixedBacktestRunner(BacktestRunner):
-    def run(self, spec: StrategySpec) -> BacktestExecutionResult:
-        return BacktestExecutionResult(
-            engine_name="fake",
-            strategy_name=spec.name,
-            status=BacktestStatus.COMPLETED,
-            metrics={
-                "total_trades": 10.0,
-                "cagr_pct": 8.0,
-                "sharpe_ratio": 0.9,
-                "max_drawdown_pct": 15.0,
-                "net_profit_pct": 40.0,
-            },
-            warnings=[],
-        )
-
-
-def _default_corpus() -> ResearchCorpus:
-    c = ResearchCorpus()
-    c.add(ResearchDocument(
-        title="Momentum Revisited",
-        document_type=ResearchDocumentType.ACADEMIC_PAPER,
-        source="arXiv:2301.00001",
-        content="Momentum in large-cap equities.",
-        symbols=["SPY"],
-    ))
-    return c
-
-
-def _make_ai_runner() -> AIExperimentRunner:
-    provider = _FixedStrategyProvider()
-    return AIExperimentRunner(
-        research_pipeline=AIResearchPipeline(
-            hypothesis_service=AIHypothesisService(
-                task_service=LLMTaskService(provider=MockLLMProvider())
-            ),
-            strategy_service=AIStrategyGenerationService(
-                task_service=LLMTaskService(provider=provider)
-            ),
+def _build_hypothesis_result() -> AIHypothesisGenerationResult:
+    return AIHypothesisGenerationResult(
+        prompt_input=HypothesisPromptInput(research_context="momentum in large-cap equities"),
+        hypothesis_output=HypothesisPromptOutput(
+            hypothesis="Momentum in large-cap equities persists over 12-month lookback periods.",
+            rationale="Academic literature supports time-series momentum.",
+            expected_edge="Systematic exposure to 12-month winners captures momentum premium.",
+            risks=["regime change may reverse momentum factor"],
         ),
-        experiment_runner=ExperimentRunner(backtest_runner=_FixedBacktestRunner()),
+        source_document_ids=[],
+        warnings=[],
     )
 
 
-def _make_invalid_runner() -> AIExperimentRunner:
-    mock = MockLLMProvider()
-    return AIExperimentRunner(
-        research_pipeline=AIResearchPipeline(
-            hypothesis_service=AIHypothesisService(
-                task_service=LLMTaskService(provider=mock)
-            ),
-            strategy_service=AIStrategyGenerationService(
-                task_service=LLMTaskService(provider=mock)
-            ),
-        ),
-        experiment_runner=ExperimentRunner(backtest_runner=_FixedBacktestRunner()),
+def _build_strategy_result() -> AIStrategyGenerationResult:
+    task_svc = LLMTaskService(provider=_FixedStrategyProvider())
+    llm_output = task_svc.generate_strategy(StrategyGenerationInput(hypothesis="test"))
+    validation = StrategyCandidateValidator().validate(llm_output)
+    return AIStrategyGenerationResult(
+        llm_output=llm_output,
+        validation_result=validation,
+        strategy_spec=validation.strategy_spec,
+        errors=list(validation.errors),
+        warnings=list(validation.warnings),
+    )
+
+
+def _build_experiment_result() -> AIExperimentRunResult:
+    strat = _build_strategy_result()
+    hyp = _build_hypothesis_result()
+    pipeline = AIResearchPipelineResult(
+        hypothesis_result=hyp,
+        strategy_result=strat,
+        strategy_spec=strat.strategy_spec,
+        errors=[],
+        warnings=[],
+    )
+    return AIExperimentRunResult(
+        research_result=pipeline,
+        experiment_result=None,
+        strategy_spec=strat.strategy_spec,
+        errors=[],
+        warnings=[],
     )
 
 
 def _write_valid_batch(tmp_path: Path, *, count: int = 1) -> Path:
-    """Build a real AIBatchRunResult with valid items and write it as JSON."""
-    runner = AIBatchResearchRunner(ai_experiment_runner=_make_ai_runner())
-    result = runner.run_batch(_default_corpus(), universe=["SPY"], count=count)
+    """Build a valid AIBatchRunResult and write it as JSON."""
+    items = []
+    for i in range(count):
+        result = _build_experiment_result()
+        item = AIBatchRunItem(
+            index=i,
+            result=result,
+            valid=True,
+            score=65.0,
+            strategy_id=result.strategy_spec.id if result.strategy_spec else None,
+            errors=[],
+            warnings=[],
+        )
+        items.append(item)
+    batch = AIBatchRunResult(
+        items=items,
+        valid_count=len(items),
+        invalid_count=0,
+        best_item=items[0] if items else None,
+    )
     p = tmp_path / "batch.json"
-    p.write_text(json.dumps(result.to_dict(), indent=2))
+    p.write_text(json.dumps(batch.to_dict(), indent=2))
     return p
 
 
@@ -148,13 +152,11 @@ def _write_empty_batch(tmp_path: Path) -> Path:
 
 def _write_mixed_batch(tmp_path: Path) -> Path:
     """One valid item followed by one exception item."""
-    valid_runner = _make_ai_runner()
-    valid_result = valid_runner.run(_default_corpus(), universe=["SPY"])
-
+    valid_result = _build_experiment_result()
     valid_item = AIBatchRunItem(
         index=0,
         result=valid_result,
-        valid=valid_result.valid,
+        valid=True,
         score=65.0,
         strategy_id=valid_result.strategy_spec.id if valid_result.strategy_spec else None,
         errors=[],
@@ -360,5 +362,4 @@ def test_empty_batch_prints_zero_valid(tmp_path, capsys):
     p = _write_empty_batch(tmp_path)
     cmd_inspect_ai_batch(_make_args(str(p)))
     out, _ = capsys.readouterr()
-    # "Valid:  0" or "0" in valid line
     assert "0" in out

@@ -1,20 +1,4 @@
-"""AI research pipeline — end-to-end ResearchCorpus → StrategySpec workflow.
-
-Connects AIHypothesisService and AIStrategyGenerationService into a single
-sequential pipeline:
-
-    ResearchCorpus + universe + constraints + prior_failures
-        ↓  AIHypothesisService.generate_hypothesis()
-    HypothesisPromptOutput  (+ AIHypothesisGenerationResult)
-        ↓  _hypothesis_to_strategy_input()
-    StrategyGenerationInput
-        ↓  AIStrategyGenerationService.generate_strategy()
-    AIStrategyGenerationResult
-        ↓  AIResearchPipelineResult
-
-No backtesting, no scoring, no mutation, no autonomous loop, no direct
-provider calls.  Works with any LLMProvider through the injected services.
-"""
+"""AI research pipeline — result data type for ResearchCorpus → StrategySpec pipeline runs."""
 
 from __future__ import annotations
 
@@ -22,10 +6,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.core.models import StrategySpec
-from src.llm.ai_hypothesis_service import AIHypothesisGenerationResult, AIHypothesisService
-from src.llm.ai_strategy_service import AIStrategyGenerationResult, AIStrategyGenerationService
-from src.llm.contracts import StrategyGenerationInput
-from src.research.document import ResearchCorpus
+from src.llm.ai_hypothesis_service import AIHypothesisGenerationResult
+from src.llm.ai_strategy_service import AIStrategyGenerationResult
 
 
 @dataclass
@@ -72,82 +54,4 @@ class AIResearchPipelineResult:
             strategy_spec=strategy_result.strategy_spec,
             errors=list(data.get("errors", [])),
             warnings=list(data.get("warnings", [])),
-        )
-
-
-class AIResearchPipeline:
-    """End-to-end AI research pipeline: ResearchCorpus → validated StrategySpec.
-
-    Orchestrates AIHypothesisService and AIStrategyGenerationService in sequence.
-    No direct provider calls, no backtesting, no scoring, no mutation.
-
-    Args:
-        hypothesis_service: AIHypothesisService wired to any LLMProvider.
-        strategy_service:   AIStrategyGenerationService wired to any LLMProvider.
-
-    Usage::
-
-        pipeline = AIResearchPipeline(
-            hypothesis_service=hyp_svc,
-            strategy_service=strat_svc,
-        )
-        result = pipeline.run(corpus, universe=["SPY"])
-        if result.valid:
-            spec = result.strategy_spec
-    """
-
-    def __init__(
-        self,
-        hypothesis_service: AIHypothesisService,
-        strategy_service: AIStrategyGenerationService,
-    ) -> None:
-        self._hypothesis_service = hypothesis_service
-        self._strategy_service = strategy_service
-
-    def run(
-        self,
-        corpus: ResearchCorpus,
-        *,
-        universe: list[str],
-        constraints: dict[str, Any] | None = None,
-        prior_failures: list[str] | None = None,
-    ) -> AIResearchPipelineResult:
-        """Run the full pipeline from corpus to validated strategy.
-
-        Args:
-            corpus:         ResearchCorpus to derive the research context from.
-            universe:       Ticker symbols defining the strategy universe.
-            constraints:    Hard constraints forwarded to both pipeline stages.
-            prior_failures: Previously rejected hypotheses to avoid repeating.
-
-        Returns:
-            An AIResearchPipelineResult with the hypothesis, strategy (if valid),
-            combined warnings from both stages, and any validation errors.
-        """
-        resolved_constraints = dict(constraints) if constraints is not None else {}
-        resolved_prior_failures = list(prior_failures) if prior_failures is not None else []
-
-        hypothesis_result = self._hypothesis_service.generate_hypothesis(
-            corpus,
-            universe=universe,
-            constraints=resolved_constraints,
-            prior_failures=resolved_prior_failures,
-        )
-
-        strategy_input = StrategyGenerationInput(
-            hypothesis=hypothesis_result.hypothesis_output.hypothesis,
-            universe=list(universe),
-            constraints=resolved_constraints,
-        )
-
-        strategy_result = self._strategy_service.generate_strategy(strategy_input)
-
-        warnings = list(hypothesis_result.warnings) + list(strategy_result.warnings)
-
-        return AIResearchPipelineResult(
-            hypothesis_result=hypothesis_result,
-            strategy_result=strategy_result,
-            strategy_spec=strategy_result.strategy_spec,
-            errors=list(strategy_result.errors),
-            warnings=warnings,
         )
