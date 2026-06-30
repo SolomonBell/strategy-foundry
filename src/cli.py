@@ -842,6 +842,94 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    # research-campaign
+    research_campaign_p = subparsers.add_parser(
+        "research-campaign",
+        help=(
+            "Run an autonomous multi-iteration research campaign: repeatedly generate, "
+            "execute, score, and rank strategies; persist a campaign summary."
+        ),
+    )
+    research_campaign_p.add_argument(
+        "hypothesis",
+        metavar="HYPOTHESIS",
+        help="Research hypothesis or prompt to drive all campaign iterations",
+    )
+    research_campaign_p.add_argument(
+        "--universe",
+        nargs="+",
+        default=["SPY"],
+        metavar="SYMBOL",
+        help="Ticker symbols for the strategy universe (default: SPY)",
+    )
+    research_campaign_p.add_argument(
+        "--provider",
+        default="mock",
+        choices=["mock", "claude"],
+        help=(
+            "LLM provider: mock (no API key) or claude "
+            "(requires ANTHROPIC_API_KEY). Default: mock"
+        ),
+    )
+    research_campaign_p.add_argument(
+        "--model",
+        default="claude-sonnet-4-5",
+        metavar="MODEL",
+        help="Model name when --provider claude is selected (default: claude-sonnet-4-5)",
+    )
+    research_campaign_p.add_argument(
+        "--iterations",
+        type=int,
+        default=10,
+        metavar="N",
+        help="Number of research iterations to run (default: 10)",
+    )
+    research_campaign_p.add_argument(
+        "--execution-store-dir",
+        default="data/research_execution_results",
+        metavar="DIR",
+        dest="execution_store_dir",
+        help=(
+            "Directory for individual execution results "
+            "(default: data/research_execution_results)"
+        ),
+    )
+    research_campaign_p.add_argument(
+        "--campaign-store-dir",
+        default="data/research_campaigns",
+        metavar="DIR",
+        dest="campaign_store_dir",
+        help="Directory for campaign summary records (default: data/research_campaigns)",
+    )
+    research_campaign_p.add_argument(
+        "--knowledge-store-dir",
+        default=None,
+        metavar="DIR",
+        dest="knowledge_store_dir",
+        help=(
+            "Directory for extracted knowledge entries (optional). "
+            "When provided, a knowledge entry is saved after each successful iteration."
+        ),
+    )
+    research_campaign_p.add_argument(
+        "--top-k",
+        type=int,
+        default=5,
+        metavar="K",
+        dest="top_k",
+        help="Number of top-ranked results to include in the campaign summary (default: 5)",
+    )
+    research_campaign_p.add_argument(
+        "--backtest-mode",
+        default="simulated",
+        choices=["simulated", "real"],
+        dest="backtest_mode",
+        help=(
+            "Backtest engine: simulated (fast, synthetic metrics) or real "
+            "(requires lean CLI + Docker). Default: simulated"
+        ),
+    )
+
     # help (explicit subcommand — same as --help but friendlier)
     subparsers.add_parser("help", help="Show this help message and exit")
 
@@ -2948,6 +3036,129 @@ def cmd_research_demo(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# research-campaign
+# ---------------------------------------------------------------------------
+
+
+def _build_research_campaign_runner(args: argparse.Namespace):
+    """Build ResearchCampaignRunner from CLI args.  Monkeypatchable for testing."""
+    import argparse as _ap
+
+    from src.research_pipeline.research_campaign_runner import ResearchCampaignRunner
+    from src.research_knowledge.knowledge_store import ResearchKnowledgeStore
+
+    # Wire demo runner with execution results pointing to execution_store_dir.
+    demo_args = _ap.Namespace(**vars(args))
+    demo_args.store_dir = getattr(
+        args, "execution_store_dir", "data/research_execution_results"
+    )
+    demo_runner = _build_research_demo_runner(demo_args)
+
+    # Optional knowledge store.
+    knowledge_store_dir = getattr(args, "knowledge_store_dir", None)
+    knowledge_store = (
+        ResearchKnowledgeStore(root_dir=knowledge_store_dir)
+        if knowledge_store_dir is not None
+        else None
+    )
+
+    universe = [s.strip() for s in args.universe if s.strip()]
+    top_k = getattr(args, "top_k", 5)
+
+    return ResearchCampaignRunner(
+        demo_runner=demo_runner,
+        knowledge_store=knowledge_store,
+        universe=universe,
+        top_k=top_k,
+    )
+
+
+def cmd_research_campaign(args: argparse.Namespace) -> int:
+    """Run an autonomous research campaign and persist the campaign summary."""
+    from src.research_pipeline.research_campaign_store import ResearchCampaignStore
+
+    universe = [s.strip() for s in args.universe if s.strip()]
+    if not universe:
+        print("Error: --universe must contain at least one symbol.", file=sys.stderr)
+        return 1
+
+    iterations = getattr(args, "iterations", 10)
+    if iterations < 1:
+        print("Error: --iterations must be at least 1.", file=sys.stderr)
+        return 1
+
+    try:
+        runner = _build_research_campaign_runner(args)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    campaign_result = runner.run_campaign(
+        prompt=args.hypothesis,
+        iterations=iterations,
+    )
+
+    # Persist campaign summary.
+    campaign_store = ResearchCampaignStore(root_dir=args.campaign_store_dir)
+    campaign_path = campaign_store.save(campaign_result)
+
+    # Print summary.
+    print("Research Campaign")
+    print()
+    print(f"Campaign ID:     {campaign_result.campaign_id}")
+    print(f"Provider:        {args.provider}")
+    print(
+        f"Iterations:      {campaign_result.total_iterations} total  /  "
+        f"{campaign_result.completed_iterations} completed  /  "
+        f"{campaign_result.failed_iterations} failed"
+    )
+
+    if campaign_result.average_score is not None:
+        print(f"Average Score:   {campaign_result.average_score:.1f} / 100")
+    else:
+        print("Average Score:   N/A")
+
+    if campaign_result.average_sharpe is not None:
+        print(f"Average Sharpe:  {campaign_result.average_sharpe:.4f}")
+    else:
+        print("Average Sharpe:  N/A")
+
+    if campaign_result.top_results:
+        print()
+        print("Top Results:")
+        for i, r in enumerate(campaign_result.top_results, 1):
+            score_str = f"{r.score_result.score:.1f}" if r.score_result else "N/A"
+            sharpe_str = (
+                f"{r.execution_result.metrics.get('sharpe_ratio', 0):.2f}"
+                if r.execution_result is not None
+                else "N/A"
+            )
+            status = "PASS" if (r.score_result is not None and r.score_result.passed) else "FAIL"
+            print(f"  {i}. {r.id}  score={score_str}  sharpe={sharpe_str}  {status}")
+
+    if campaign_result.best_result is not None:
+        print()
+        print(f"Best:            {campaign_result.best_result.id}")
+
+    print()
+    print(f"Saved:           {campaign_path}")
+
+    if campaign_result.errors:
+        print()
+        print(f"Errors ({len(campaign_result.errors)}):")
+        for err in campaign_result.errors:
+            print(f"  • {err}", file=sys.stderr)
+
+    if campaign_result.warnings:
+        print()
+        print(f"Warnings ({len(campaign_result.warnings)}):")
+        for warn in campaign_result.warnings:
+            print(f"  • {warn}")
+
+    return 0 if campaign_result.valid else 1
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -3005,6 +3216,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_inspect_ai_batch(args)
     if args.command == "research-demo":
         return cmd_research_demo(args)
+    if args.command == "research-campaign":
+        return cmd_research_campaign(args)
     if args.command == "env-check":
         return cmd_env_check()
 

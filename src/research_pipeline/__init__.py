@@ -4,6 +4,7 @@ from src.research_pipeline.research_campaign_runner import (
     ResearchCampaignResult,
     ResearchCampaignRunner,
 )
+from src.research_pipeline.research_campaign_store import ResearchCampaignStore
 from src.research_pipeline.research_demo_runner import ResearchDemoRunner
 from src.research_pipeline.research_candidate_mutation_service import (
     ResearchCandidateMutationResult,
@@ -36,6 +37,7 @@ from src.research_pipeline.research_pipeline_store import ResearchPipelineStore
 __all__ = [
     "ResearchCampaignResult",
     "ResearchCampaignRunner",
+    "ResearchCampaignStore",
     "ResearchDemoRunner",
     "ResearchCandidateMutationResult",
     "ResearchCandidateMutationService",
