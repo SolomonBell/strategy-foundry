@@ -32,6 +32,11 @@ class ValidationResult:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
+    @property
+    def valid(self) -> bool:
+        """Alias for is_valid; consistent with other Result types in this codebase."""
+        return self.is_valid
+
     def summary(self) -> str:
         """One-line status string, e.g. 'VALID | 1 warning(s)'."""
         status = "VALID" if self.is_valid else "INVALID"
