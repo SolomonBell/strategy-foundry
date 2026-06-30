@@ -1,5 +1,9 @@
 """Research pipeline orchestration for Strategy Foundry."""
 
+from src.research_pipeline.research_candidate_mutation_service import (
+    ResearchCandidateMutationResult,
+    ResearchCandidateMutationService,
+)
 from src.research_pipeline.research_execution_batch import (
     ResearchExecutionBatchItem,
     ResearchExecutionBatchResult,
@@ -19,6 +23,8 @@ from src.research_pipeline.research_pipeline_service import (
 from src.research_pipeline.research_pipeline_store import ResearchPipelineStore
 
 __all__ = [
+    "ResearchCandidateMutationResult",
+    "ResearchCandidateMutationService",
     "ResearchExecutionBatchItem",
     "ResearchExecutionBatchResult",
     "ResearchExecutionBatchRunner",
