@@ -25,7 +25,9 @@ Classes:
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from src.research_pipeline.research_pipeline_run import ResearchPipelineRun
@@ -58,6 +60,8 @@ class ResearchExecutionResult:
     analysis_report: AnalysisReport | None
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     @property
     def valid(self) -> bool:
@@ -66,6 +70,8 @@ class ResearchExecutionResult:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "id": self.id,
+            "created_at": self.created_at.isoformat(),
             "pipeline_run": self.pipeline_run.to_dict(),
             "execution_result": (
                 self.execution_result.to_dict()
@@ -109,6 +115,8 @@ class ResearchExecutionResult:
             ),
             errors=list(data.get("errors", [])),
             warnings=list(data.get("warnings", [])),
+            id=data["id"],
+            created_at=datetime.fromisoformat(data["created_at"]),
         )
 
 
