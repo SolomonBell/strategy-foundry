@@ -1221,6 +1221,180 @@ def test_remove_low_weight_factor_mutation_reason_mentions_threshold() -> None:
 
 
 # ---------------------------------------------------------------------------
+# replace_with_family_neighbor() — Phase 18B
+# ---------------------------------------------------------------------------
+
+
+def test_replace_with_family_neighbor_returns_valid() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="momentum", lookback=100)
+    # name format: "{lookback}d-{factor_type}"
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "100d-momentum"
+    )
+    assert result.valid
+
+
+def test_replace_with_family_neighbor_changes_factor_type() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="momentum", lookback=100)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "100d-momentum"
+    )
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    original_type = candidate.alpha_model.factors[0].factor_type.value
+    new_type = mutated.alpha_model.factors[0].factor_type.value
+    assert new_type != original_type
+
+
+def test_replace_momentum_moves_to_sma_distance() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # MOMENTUM is first in progression → next is SMA_DISTANCE
+    candidate = _make_candidate(factor_type="momentum", lookback=100)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "100d-momentum"
+    )
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    assert mutated.alpha_model.factors[0].factor_type.value == "sma_distance"
+
+
+def test_replace_sma_distance_moves_to_return_lookback() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="sma_distance", lookback=50)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "50d-sma_distance"
+    )
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    assert mutated.alpha_model.factors[0].factor_type.value == "return_lookback"
+
+
+def test_replace_return_lookback_moves_to_rsi() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="return_lookback", lookback=100)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "100d-return_lookback"
+    )
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    assert mutated.alpha_model.factors[0].factor_type.value == "rsi"
+
+
+def test_replace_atr_wraps_back_to_momentum() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # ATR is last in progression → next wraps to MOMENTUM
+    candidate = _make_candidate(factor_type="atr", lookback=14)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "14d-atr"
+    )
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    assert mutated.alpha_model.factors[0].factor_type.value == "momentum"
+
+
+def test_replace_with_family_neighbor_does_not_modify_original() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="momentum", lookback=100)
+    original_type = candidate.alpha_model.factors[0].factor_type.value
+    ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "100d-momentum"
+    )
+    assert candidate.alpha_model.factors[0].factor_type.value == original_type
+
+
+def test_replace_with_family_neighbor_error_when_name_not_found() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="momentum", lookback=100)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "nonexistent-factor"
+    )
+    assert not result.valid
+    assert result.mutated_candidate is None
+
+
+def test_replace_with_family_neighbor_error_mentions_factor_name() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="momentum", lookback=100)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "bad-name"
+    )
+    assert any("bad-name" in e for e in result.errors)
+
+
+def test_replace_with_family_neighbor_uses_default_lookback() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # MOMENTUM → SMA_DISTANCE; SMA_DISTANCE default lookback is 50
+    candidate = _make_candidate(factor_type="momentum", lookback=100)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "100d-momentum"
+    )
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    assert mutated.alpha_model.factors[0].lookback == 50
+
+
+def test_replace_with_family_neighbor_is_deterministic() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="momentum", lookback=100)
+    svc = ResearchCandidateMutationService()
+    r1 = svc.replace_with_family_neighbor(candidate, "100d-momentum")
+    r2 = svc.replace_with_family_neighbor(candidate, "100d-momentum")
+    assert r1.mutated_candidate is not None
+    assert r2.mutated_candidate is not None
+    assert r1.mutated_candidate.alpha_model.factors[0].factor_type == \
+           r2.mutated_candidate.alpha_model.factors[0].factor_type
+
+
+def test_replace_with_family_neighbor_mutation_reason_mentions_types() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="momentum", lookback=100)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "100d-momentum"
+    )
+    assert "momentum" in result.mutation_reason.lower()
+    assert "sma_distance" in result.mutation_reason.lower()
+
+
+def test_replace_with_family_neighbor_cross_family_notes_families() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # RETURN_LOOKBACK (trend) → RSI (mean_reversion): crosses family boundary
+    candidate = _make_candidate(factor_type="return_lookback", lookback=100)
+    result = ResearchCandidateMutationService().replace_with_family_neighbor(
+        candidate, "100d-return_lookback"
+    )
+    # The mutation reason should note the family transition
+    assert "trend" in result.mutation_reason.lower() or "mean_reversion" in result.mutation_reason.lower()
+
+
+# ---------------------------------------------------------------------------
 # No network calls
 # ---------------------------------------------------------------------------
 

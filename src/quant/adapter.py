@@ -1,14 +1,18 @@
-"""Quant DSL to StrategySpec adapter — Phase 11B.
+"""Quant DSL to StrategySpec adapter — Phases 11B / 18B.
 
 Translates a validated QuantStrategyDSL into a StrategySpec that is ready
 for structural and executability validation.
 
-v1 constraints:
-  • Exactly one factor.
-  • MOMENTUM     → momentum_<lookback> signal.
-  • RETURN_LOOKBACK → return_<lookback> signal.
-  • SMA_DISTANCE → sma_<lookback>  signal (single-SMA price-vs-SMA regime filter).
-  • VOLATILITY   → raises ValueError (not supported in v1).
+Supported factor types (compile to signals + entry/exit rules):
+  • MOMENTUM             → momentum_<lookback>  signal
+  • RETURN_LOOKBACK      → return_<lookback>    signal
+  • SMA_DISTANCE         → sma_<lookback>       signal
+  • RSI                  → rsi_<lookback>       signal (mean-reversion: buy oversold)
+  • HISTORICAL_VOLATILITY → hvol_<lookback>     signal (low-vol regime entry)
+  • ATR                  → atr_<lookback>       signal (low-vol regime entry)
+
+Unsupported (raises ValueError):
+  • VOLATILITY (generic research concept — use HISTORICAL_VOLATILITY or ATR instead)
 
 No LEAN integration.  No CLI wiring.  No Claude prompts.
 """
@@ -37,6 +41,16 @@ _DEFAULT_OUT_OF_SAMPLE_END: date = date(2023, 12, 31)
 # ---------------------------------------------------------------------------
 
 
+_SUPPORTED_COMPILE_TYPES: frozenset[QuantFactorType] = frozenset({
+    QuantFactorType.MOMENTUM,
+    QuantFactorType.RETURN_LOOKBACK,
+    QuantFactorType.SMA_DISTANCE,
+    QuantFactorType.RSI,
+    QuantFactorType.HISTORICAL_VOLATILITY,
+    QuantFactorType.ATR,
+})
+
+
 def _signal_name(factor_type: QuantFactorType, lookback: int) -> str:
     if factor_type == QuantFactorType.MOMENTUM:
         return f"momentum_{lookback}"
@@ -44,9 +58,15 @@ def _signal_name(factor_type: QuantFactorType, lookback: int) -> str:
         return f"return_{lookback}"
     if factor_type == QuantFactorType.SMA_DISTANCE:
         return f"sma_{lookback}"
+    if factor_type == QuantFactorType.RSI:
+        return f"rsi_{lookback}"
+    if factor_type == QuantFactorType.HISTORICAL_VOLATILITY:
+        return f"hvol_{lookback}"
+    if factor_type == QuantFactorType.ATR:
+        return f"atr_{lookback}"
     raise ValueError(
         f"Factor type '{factor_type.value}' is not supported in v1; "
-        "supported types: MOMENTUM, RETURN_LOOKBACK, SMA_DISTANCE."
+        f"supported: {', '.join(sorted(t.value for t in _SUPPORTED_COMPILE_TYPES))}."
     )
 
 
@@ -58,6 +78,21 @@ def _entry_rules(factor_type: QuantFactorType, lookback: int) -> str:
         )
     if factor_type == QuantFactorType.SMA_DISTANCE:
         return f"Enter when close price is above the {lookback}-bar SMA."
+    if factor_type == QuantFactorType.RSI:
+        return (
+            f"Enter when {lookback}-bar RSI crosses below 30 "
+            f"(oversold mean-reversion entry)."
+        )
+    if factor_type == QuantFactorType.HISTORICAL_VOLATILITY:
+        return (
+            f"Enter when {lookback}-bar historical volatility is below "
+            f"its {lookback}-bar rolling average (low-volatility regime)."
+        )
+    if factor_type == QuantFactorType.ATR:
+        return (
+            f"Enter when {lookback}-bar ATR is below "
+            f"its {lookback}-bar rolling average (low-volatility regime)."
+        )
     raise ValueError(
         f"Factor type '{factor_type.value}' is not supported in v1."
     )
@@ -71,6 +106,21 @@ def _exit_rules(factor_type: QuantFactorType, lookback: int) -> str:
         )
     if factor_type == QuantFactorType.SMA_DISTANCE:
         return f"Exit when close price is below the {lookback}-bar SMA."
+    if factor_type == QuantFactorType.RSI:
+        return (
+            f"Exit when {lookback}-bar RSI rises above 70 "
+            f"(overbought mean-reversion exit)."
+        )
+    if factor_type == QuantFactorType.HISTORICAL_VOLATILITY:
+        return (
+            f"Exit when {lookback}-bar historical volatility rises above "
+            f"its {lookback}-bar rolling average (volatility spike)."
+        )
+    if factor_type == QuantFactorType.ATR:
+        return (
+            f"Exit when {lookback}-bar ATR rises above "
+            f"its {lookback}-bar rolling average (volatility expansion)."
+        )
     raise ValueError(
         f"Factor type '{factor_type.value}' is not supported in v1."
     )

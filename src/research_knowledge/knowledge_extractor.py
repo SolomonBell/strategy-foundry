@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from src.alpha.families import FACTOR_FAMILY
 from src.research_knowledge.knowledge_entry import ResearchKnowledgeEntry
 
 if TYPE_CHECKING:
@@ -209,6 +210,22 @@ def _extract_tags(result: ResearchExecutionResult) -> list[str]:
             unique_types = sorted({f.factor_type.value for f in factors})
             if len(unique_types) >= 2:
                 tags.add(f"factor_combo_{'_'.join(unique_types)}")
+
+        # Factor family tags
+        families = {FACTOR_FAMILY.get(f.factor_type) for f in factors}
+        families.discard(None)
+        for fam in families:
+            tags.add(f"family_{fam.value}")  # type: ignore[union-attr]
+
+        if len(families) >= 2:
+            combo = "_".join(sorted(f.value for f in families))  # type: ignore[union-attr]
+            tags.add(f"family_combo_{combo}")
+
+        if factors:
+            strongest_f = max(factors, key=lambda f: abs(f.weight))
+            strongest_fam = FACTOR_FAMILY.get(strongest_f.factor_type)
+            if strongest_fam is not None:
+                tags.add(f"strongest_family_{strongest_fam.value}")
 
     # Performance tags from backtest metrics
     if result.execution_result is not None:

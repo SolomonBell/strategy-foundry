@@ -38,17 +38,31 @@ _SUPPORTED_REBALANCE_FREQUENCIES: frozenset[str] = frozenset({"daily"})
 class QuantFactorType(str, Enum):
     """Supported factor families in DSL v1.
 
+    Executable (compile to StrategySpec):
+        MOMENTUM, RETURN_LOOKBACK, SMA_DISTANCE  (trend)
+        RSI                                       (mean reversion)
+        HISTORICAL_VOLATILITY, ATR                (volatility)
+
+    Non-executable (research only, raises ValueError at compile time):
+        VOLATILITY
+
     Values:
-        MOMENTUM:       N-bar price momentum (recent return).
-        SMA_DISTANCE:   Distance of price from its N-bar simple moving average.
-        VOLATILITY:     Realised volatility over N bars.
-        RETURN_LOOKBACK: Cumulative return over a fixed lookback window.
+        MOMENTUM:             N-bar price momentum (recent return).
+        SMA_DISTANCE:         Distance of price from its N-bar SMA.
+        VOLATILITY:           Generic volatility concept (not yet compilable).
+        RETURN_LOOKBACK:      Cumulative return over a fixed lookback window.
+        RSI:                  Relative Strength Index over N bars.
+        HISTORICAL_VOLATILITY: Standard deviation of log-returns over N bars.
+        ATR:                  Average True Range over N bars.
     """
 
     MOMENTUM = "momentum"
     SMA_DISTANCE = "sma_distance"
     VOLATILITY = "volatility"
     RETURN_LOOKBACK = "return_lookback"
+    RSI = "rsi"
+    HISTORICAL_VOLATILITY = "historical_volatility"
+    ATR = "atr"
 
 
 # ---------------------------------------------------------------------------

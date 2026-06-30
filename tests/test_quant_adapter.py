@@ -196,7 +196,7 @@ def test_sma_distance_spec_passes_executability():
 
 
 # ---------------------------------------------------------------------------
-# VOLATILITY → ValueError
+# VOLATILITY → ValueError (generic type remains non-compilable)
 # ---------------------------------------------------------------------------
 
 
@@ -212,6 +212,90 @@ def test_volatility_error_message_mentions_volatility():
     dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.VOLATILITY, lookback=20)])
     with pytest.raises(ValueError, match=r"(?i)volatility"):
         _ADAPTER.to_strategy_spec(dsl)
+
+
+# ---------------------------------------------------------------------------
+# RSI → compiles (Phase 18B)
+# ---------------------------------------------------------------------------
+
+
+def test_rsi_converts_to_strategy_spec():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.RSI, lookback=14)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert spec is not None
+
+
+def test_rsi_signal_name_starts_with_rsi():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.RSI, lookback=14)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert spec.signals[0].name.startswith("rsi_")
+
+
+def test_rsi_entry_rules_mention_oversold():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.RSI, lookback=14)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert "oversold" in spec.entry_rules.lower() or "30" in spec.entry_rules
+
+
+def test_rsi_exit_rules_mention_overbought():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.RSI, lookback=14)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert "overbought" in spec.exit_rules.lower() or "70" in spec.exit_rules
+
+
+# ---------------------------------------------------------------------------
+# HISTORICAL_VOLATILITY → compiles (Phase 18B)
+# ---------------------------------------------------------------------------
+
+
+def test_historical_volatility_converts_to_strategy_spec():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.HISTORICAL_VOLATILITY, lookback=20)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert spec is not None
+
+
+def test_historical_volatility_signal_name_starts_with_hvol():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.HISTORICAL_VOLATILITY, lookback=20)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert spec.signals[0].name.startswith("hvol_")
+
+
+def test_historical_volatility_entry_rules_mention_volatility():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.HISTORICAL_VOLATILITY, lookback=20)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert "volatil" in spec.entry_rules.lower()
+
+
+# ---------------------------------------------------------------------------
+# ATR → compiles (Phase 18B)
+# ---------------------------------------------------------------------------
+
+
+def test_atr_converts_to_strategy_spec():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.ATR, lookback=14)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert spec is not None
+
+
+def test_atr_signal_name_starts_with_atr():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.ATR, lookback=14)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert spec.signals[0].name.startswith("atr_")
+
+
+def test_atr_entry_rules_mention_atr():
+    dsl = _dsl(factors=[_factor(factor_type=QuantFactorType.ATR, lookback=14)])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert "atr" in spec.entry_rules.lower()
+
+
+def test_new_types_produce_valid_strategy_spec():
+    for ft in (QuantFactorType.RSI, QuantFactorType.HISTORICAL_VOLATILITY, QuantFactorType.ATR):
+        dsl = _dsl(factors=[_factor(factor_type=ft, lookback=14)])
+        spec = _ADAPTER.to_strategy_spec(dsl)
+        from src.strategies.spec_validator import StrategySpecValidator
+        result = StrategySpecValidator().validate(spec)
+        assert result.is_valid, f"{ft.value}: {result.errors}"
 
 
 # ---------------------------------------------------------------------------

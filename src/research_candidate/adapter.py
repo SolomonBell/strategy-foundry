@@ -42,6 +42,9 @@ _ALPHA_TO_QUANT_TYPE: dict[AlphaFactorType, QuantFactorType] = {
     AlphaFactorType.MOMENTUM: QuantFactorType.MOMENTUM,
     AlphaFactorType.RETURN_LOOKBACK: QuantFactorType.RETURN_LOOKBACK,
     AlphaFactorType.SMA_DISTANCE: QuantFactorType.SMA_DISTANCE,
+    AlphaFactorType.RSI: QuantFactorType.RSI,
+    AlphaFactorType.HISTORICAL_VOLATILITY: QuantFactorType.HISTORICAL_VOLATILITY,
+    AlphaFactorType.ATR: QuantFactorType.ATR,
 }
 
 _EXEC_FREQ_TO_REBALANCE: dict[ExecutionFrequency, str] = {

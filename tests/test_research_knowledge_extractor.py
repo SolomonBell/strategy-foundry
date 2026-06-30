@@ -819,6 +819,148 @@ def test_multi_factor_strongest_tag_reflects_actual_heaviest() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Factor family tags (Phase 18B)
+# ---------------------------------------------------------------------------
+
+
+def test_single_trend_factor_produces_family_trend_tag() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result()  # default: single MOMENTUM factor
+    entry = extractor.extract(result)
+    assert "family_trend" in entry.tags
+
+
+def test_rsi_factor_produces_family_mean_reversion_tag() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    candidate = _make_multi_factor_candidate([{
+        "name": "rsi-14", "factor_type": "rsi", "lookback": 14,
+        "weight": 1.0, "direction": "positive",
+    }])
+    result = _make_full_result(candidate=candidate)
+    entry = extractor.extract(result)
+    assert "family_mean_reversion" in entry.tags
+
+
+def test_historical_volatility_factor_produces_family_volatility_tag() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    candidate = _make_multi_factor_candidate([{
+        "name": "hvol-20", "factor_type": "historical_volatility", "lookback": 20,
+        "weight": 1.0, "direction": "positive",
+    }])
+    result = _make_full_result(candidate=candidate)
+    entry = extractor.extract(result)
+    assert "family_volatility" in entry.tags
+
+
+def test_atr_factor_produces_family_volatility_tag() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    candidate = _make_multi_factor_candidate([{
+        "name": "atr-14", "factor_type": "atr", "lookback": 14,
+        "weight": 1.0, "direction": "positive",
+    }])
+    result = _make_full_result(candidate=candidate)
+    entry = extractor.extract(result)
+    assert "family_volatility" in entry.tags
+
+
+def test_strongest_family_tag_for_single_factor() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result()  # MOMENTUM → TREND
+    entry = extractor.extract(result)
+    assert "strongest_family_trend" in entry.tags
+
+
+def test_mixed_family_produces_family_combo_tag() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.6, "direction": "positive"},
+        {"name": "f2-rsi", "factor_type": "rsi", "lookback": 14,
+         "weight": 0.4, "direction": "positive"},
+    ])
+    result = _make_full_result(candidate=candidate)
+    entry = extractor.extract(result)
+    assert "family_combo_mean_reversion_trend" in entry.tags
+
+
+def test_mixed_family_produces_both_family_tags() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.6, "direction": "positive"},
+        {"name": "f2-rsi", "factor_type": "rsi", "lookback": 14,
+         "weight": 0.4, "direction": "positive"},
+    ])
+    result = _make_full_result(candidate=candidate)
+    entry = extractor.extract(result)
+    assert "family_trend" in entry.tags
+    assert "family_mean_reversion" in entry.tags
+
+
+def test_three_family_combo_tag_is_sorted() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.5, "direction": "positive"},
+        {"name": "f2-rsi", "factor_type": "rsi", "lookback": 14,
+         "weight": 0.3, "direction": "positive"},
+        {"name": "f3-atr", "factor_type": "atr", "lookback": 14,
+         "weight": 0.2, "direction": "positive"},
+    ])
+    result = _make_full_result(candidate=candidate)
+    entry = extractor.extract(result)
+    # Three distinct families: trend, mean_reversion, volatility
+    # sorted: mean_reversion < trend < volatility
+    assert "family_combo_mean_reversion_trend_volatility" in entry.tags
+
+
+def test_strongest_family_reflects_heaviest_factor() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.3, "direction": "positive"},
+        {"name": "f2-rsi", "factor_type": "rsi", "lookback": 14,
+         "weight": 0.7, "direction": "positive"},
+    ])
+    result = _make_full_result(candidate=candidate)
+    entry = extractor.extract(result)
+    # RSI (0.7) is heaviest → mean_reversion family
+    assert "strongest_family_mean_reversion" in entry.tags
+    assert "strongest_family_trend" not in entry.tags
+
+
+def test_same_family_no_combo_tag() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.6, "direction": "positive"},
+        {"name": "f2-sma", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.4, "direction": "positive"},
+    ])
+    result = _make_full_result(candidate=candidate)
+    entry = extractor.extract(result)
+    # Both are TREND — no combo tag (only one distinct family)
+    family_combo_tags = [t for t in entry.tags if t.startswith("family_combo_")]
+    assert len(family_combo_tags) == 0
+
+
+def test_family_tags_are_deterministic() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.6, "direction": "positive"},
+        {"name": "f2-rsi", "factor_type": "rsi", "lookback": 14,
+         "weight": 0.4, "direction": "positive"},
+    ])
+    result = _make_full_result(candidate=candidate)
+    e1 = extractor.extract(result)
+    e2 = extractor.extract(result)
+    family_tags1 = sorted(t for t in e1.tags if t.startswith("family"))
+    family_tags2 = sorted(t for t in e2.tags if t.startswith("family"))
+    assert family_tags1 == family_tags2
+
+
+# ---------------------------------------------------------------------------
 # Package-level imports
 # ---------------------------------------------------------------------------
 

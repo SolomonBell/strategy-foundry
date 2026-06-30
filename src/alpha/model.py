@@ -3,6 +3,9 @@
 Separates the alpha signal layer from portfolio construction, risk, and execution.
 v1 scope: weighted-sum composite factor score with entry and exit thresholds.
 
+Phase 18B adds HISTORICAL_VOLATILITY and ATR to the executable type set,
+promotes RSI to executable, and validates per-factor parameters.
+
 No LEAN integration in this phase.  No StrategySpec coupling.  No CLI wiring.
 No Claude prompts modified.  This module only defines the data model.
 
@@ -31,9 +34,14 @@ _SUPPORTED_SCORE_METHODS: frozenset[str] = frozenset({"weighted_sum"})
 
 # Factor types the current execution engine can compile.
 # Types outside this set produce a warning, not an error, in v1.
-_EXECUTABLE_FACTOR_TYPES: frozenset[str] = frozenset(
-    {"momentum", "return_lookback", "sma_distance"}
-)
+_EXECUTABLE_FACTOR_TYPES: frozenset[str] = frozenset({
+    "momentum",
+    "return_lookback",
+    "sma_distance",
+    "rsi",
+    "historical_volatility",
+    "atr",
+})
 
 _MAX_FACTORS_V1: int = 5
 _WEIGHT_SUM_TOLERANCE: float = 0.05
@@ -47,14 +55,24 @@ _WEIGHT_SUM_TOLERANCE: float = 0.05
 class AlphaFactorType(str, Enum):
     """Supported factor families in Alpha Model v1.
 
+    Executable types (compile through QuantDSL → StrategySpec):
+        MOMENTUM, RETURN_LOOKBACK, SMA_DISTANCE  (trend)
+        RSI                                       (mean reversion)
+        HISTORICAL_VOLATILITY, ATR                (volatility)
+
+    Research-only types (validate and mutate but do not compile):
+        VOLATILITY, MEAN_REVERSION, VOLUME_SURPRISE
+
     Values:
-        MOMENTUM:        N-bar price momentum (recent return vs. N bars ago).
-        RETURN_LOOKBACK: Cumulative return over a fixed lookback window.
-        SMA_DISTANCE:    Distance of price from its N-bar simple moving average.
-        VOLATILITY:      Realised volatility over N bars.
-        MEAN_REVERSION:  Deviation of price from a rolling mean (contrarian).
-        RSI:             Relative Strength Index over N bars.
-        VOLUME_SURPRISE: Deviation of current volume from its rolling average.
+        MOMENTUM:             N-bar price momentum (recent return vs. N bars ago).
+        RETURN_LOOKBACK:      Cumulative return over a fixed lookback window.
+        SMA_DISTANCE:         Distance of price from its N-bar simple moving average.
+        VOLATILITY:           Generic realised volatility concept (research only).
+        MEAN_REVERSION:       Generic mean-reversion concept (research only).
+        RSI:                  Relative Strength Index over N bars.
+        VOLUME_SURPRISE:      Deviation of current volume from its rolling average.
+        HISTORICAL_VOLATILITY: Standard deviation of log-returns over N bars (executable).
+        ATR:                  Average True Range over N bars (executable).
     """
 
     MOMENTUM = "momentum"
@@ -64,6 +82,8 @@ class AlphaFactorType(str, Enum):
     MEAN_REVERSION = "mean_reversion"
     RSI = "rsi"
     VOLUME_SURPRISE = "volume_surprise"
+    HISTORICAL_VOLATILITY = "historical_volatility"
+    ATR = "atr"
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +290,50 @@ class AlphaModelValidator:
                 f"entry_threshold ({model.entry_threshold}) must be strictly "
                 f"greater than exit_threshold ({model.exit_threshold})"
             )
+
+        # Per-factor parameter validation for types that have known parameter schemas
+        for i, factor in enumerate(model.factors):
+            prefix = f"factor[{i}] '{factor.name}'"
+            p = factor.parameters
+            if factor.factor_type == AlphaFactorType.RSI:
+                ob = p.get("overbought")
+                os_ = p.get("oversold")
+                if ob is not None:
+                    try:
+                        ob_val = float(ob)
+                        if not (50 < ob_val < 100):
+                            errors.append(
+                                f"{prefix}: RSI 'overbought' must be in (50, 100), got {ob_val}"
+                            )
+                    except (TypeError, ValueError):
+                        errors.append(f"{prefix}: RSI 'overbought' must be a number")
+                if os_ is not None:
+                    try:
+                        os_val = float(os_)
+                        if not (0 < os_val < 50):
+                            errors.append(
+                                f"{prefix}: RSI 'oversold' must be in (0, 50), got {os_val}"
+                            )
+                    except (TypeError, ValueError):
+                        errors.append(f"{prefix}: RSI 'oversold' must be a number")
+                if ob is not None and os_ is not None:
+                    try:
+                        if float(ob) <= float(os_):
+                            errors.append(
+                                f"{prefix}: RSI 'overbought' must be greater than 'oversold'"
+                            )
+                    except (TypeError, ValueError):
+                        pass
+            elif factor.factor_type == AlphaFactorType.ATR:
+                mult = p.get("multiplier")
+                if mult is not None:
+                    try:
+                        if float(mult) <= 0:
+                            errors.append(
+                                f"{prefix}: ATR 'multiplier' must be > 0, got {mult}"
+                            )
+                    except (TypeError, ValueError):
+                        errors.append(f"{prefix}: ATR 'multiplier' must be a number")
 
         # Duplicate factor check (same type AND same lookback = identical)
         if len(model.factors) > 1:

@@ -32,6 +32,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.alpha.families import FACTOR_FAMILY
 from src.alpha.model import AlphaFactorType
 from src.research_candidate.model import (
     CandidateStatus,
@@ -84,6 +85,27 @@ _NEW_FACTOR_LOOKBACK: dict[AlphaFactorType, int] = {
 # Weight assigned to a newly added factor; existing weights are scaled by
 # (1 - _NEW_FACTOR_WEIGHT) so the total remains 1.0.
 _NEW_FACTOR_WEIGHT: float = 0.25
+
+# Deterministic progression chain for replace_with_family_neighbor().
+# Each step moves one position forward (wrapping) in this ordered list.
+_FACTOR_PROGRESSION: list[AlphaFactorType] = [
+    AlphaFactorType.MOMENTUM,
+    AlphaFactorType.SMA_DISTANCE,
+    AlphaFactorType.RETURN_LOOKBACK,
+    AlphaFactorType.RSI,
+    AlphaFactorType.HISTORICAL_VOLATILITY,
+    AlphaFactorType.ATR,
+]
+
+# Default lookback for each type when used as a replacement factor.
+_REPLACE_FACTOR_LOOKBACK: dict[AlphaFactorType, int] = {
+    AlphaFactorType.MOMENTUM: 252,
+    AlphaFactorType.SMA_DISTANCE: 50,
+    AlphaFactorType.RETURN_LOOKBACK: 126,
+    AlphaFactorType.RSI: 14,
+    AlphaFactorType.HISTORICAL_VOLATILITY: 20,
+    AlphaFactorType.ATR: 14,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -472,6 +494,111 @@ class ResearchCandidateMutationService:
         mutation_reason = (
             f"remove_low_weight_factor: removed {removed_names} "
             f"(|weight| < {threshold})"
+        )
+
+        validation = self._validator.validate(mutated)
+        warnings = list(validation.warnings)
+
+        if not validation.valid:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason=mutation_reason,
+                errors=list(validation.errors),
+                warnings=warnings,
+            )
+
+        return ResearchCandidateMutationResult(
+            original_candidate=candidate,
+            mutated_candidate=mutated,
+            mutation_reason=mutation_reason,
+            warnings=warnings,
+        )
+
+
+    def replace_with_family_neighbor(
+        self,
+        candidate: ResearchCandidate,
+        factor_name: str,
+    ) -> ResearchCandidateMutationResult:
+        """Replace a named factor with the next type in the progression chain.
+
+        Traverses the deterministic ``_FACTOR_PROGRESSION`` chain
+        (MOMENTUM → SMA_DISTANCE → RETURN_LOOKBACK → RSI →
+        HISTORICAL_VOLATILITY → ATR → wrap back to MOMENTUM) and replaces
+        the named factor with the next type, using the default lookback for
+        that type.  The factor's weight and direction are preserved; the
+        lookback is replaced with the new type's default.
+
+        Args:
+            candidate:   The base candidate to mutate.  Never modified.
+            factor_name: The ``name`` attribute of the factor to replace.
+
+        Returns:
+            ResearchCandidateMutationResult.  Errors are returned when
+            *factor_name* is not found in the candidate or the current type
+            is not in the progression chain.
+        """
+        factors = candidate.alpha_model.factors
+        target_idx = next(
+            (i for i, f in enumerate(factors) if f.name == factor_name),
+            None,
+        )
+        if target_idx is None:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason="replace_with_family_neighbor",
+                errors=[
+                    f"factor '{factor_name}' not found in candidate "
+                    f"'{candidate.name}'"
+                ],
+            )
+
+        current_type = factors[target_idx].factor_type
+        try:
+            prog_idx = _FACTOR_PROGRESSION.index(current_type)
+        except ValueError:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason="replace_with_family_neighbor",
+                errors=[
+                    f"factor type '{current_type.value}' is not in the "
+                    "progression chain; cannot determine neighbor"
+                ],
+            )
+
+        next_type = _FACTOR_PROGRESSION[(prog_idx + 1) % len(_FACTOR_PROGRESSION)]
+        next_lookback = _REPLACE_FACTOR_LOOKBACK[next_type]
+
+        old_family = FACTOR_FAMILY.get(current_type)
+        new_family = FACTOR_FAMILY.get(next_type)
+        family_note = (
+            f" (family: {old_family.value} → {new_family.value})"
+            if old_family != new_family and old_family and new_family
+            else ""
+        )
+
+        factor_dicts = [dict(f.to_dict()) for f in factors]
+        factor_dicts[target_idx]["factor_type"] = next_type.value
+        factor_dicts[target_idx]["lookback"] = next_lookback
+        factor_dicts[target_idx]["name"] = (
+            f"{next_type.value}-{next_lookback}"
+        )
+
+        candidate_dict = candidate.to_dict()
+        candidate_dict["id"] = str(uuid.uuid4())
+        candidate_dict["status"] = CandidateStatus.DRAFT.value
+        alpha_dict = dict(candidate_dict["alpha_model"])
+        alpha_dict["factors"] = factor_dicts
+        candidate_dict["alpha_model"] = alpha_dict
+
+        mutated = ResearchCandidate.from_dict(candidate_dict)
+        mutation_reason = (
+            f"replace_with_family_neighbor: '{factor_name}' "
+            f"({current_type.value} → {next_type.value}, "
+            f"lookback={next_lookback}){family_note}"
         )
 
         validation = self._validator.validate(mutated)

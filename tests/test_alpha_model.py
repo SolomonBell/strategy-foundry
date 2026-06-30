@@ -107,12 +107,28 @@ def test_enum_volume_surprise_value():
     assert AlphaFactorType.VOLUME_SURPRISE.value == "volume_surprise"
 
 
+def test_enum_historical_volatility_value():
+    assert AlphaFactorType.HISTORICAL_VOLATILITY.value == "historical_volatility"
+
+
+def test_enum_atr_value():
+    assert AlphaFactorType.ATR.value == "atr"
+
+
 def test_enum_is_str_subclass():
     assert isinstance(AlphaFactorType.MOMENTUM, str)
 
 
 def test_enum_from_string():
     assert AlphaFactorType("rsi") is AlphaFactorType.RSI
+
+
+def test_enum_historical_volatility_from_string():
+    assert AlphaFactorType("historical_volatility") is AlphaFactorType.HISTORICAL_VOLATILITY
+
+
+def test_enum_atr_from_string():
+    assert AlphaFactorType("atr") is AlphaFactorType.ATR
 
 
 # ---------------------------------------------------------------------------
@@ -605,10 +621,11 @@ def test_mean_reversion_factor_produces_warning():
     assert any("execution" in w.lower() for w in result.warnings)
 
 
-def test_rsi_factor_produces_warning():
+def test_rsi_factor_produces_no_execution_warning():
+    # RSI is now executable (Phase 18B) — no "not supported by execution engine" warning
     m = _model(factors=[_factor(factor_type=AlphaFactorType.RSI)])
     result = _VALIDATOR.validate(m)
-    assert any("execution" in w.lower() for w in result.warnings)
+    assert not any("execution" in w.lower() for w in result.warnings)
 
 
 def test_volume_surprise_factor_produces_warning():
@@ -735,6 +752,132 @@ def test_alpha_model_to_json_keys_are_sorted():
     parsed = json.loads(raw)
     keys = list(parsed.keys())
     assert keys == sorted(keys)
+
+
+# ---------------------------------------------------------------------------
+# AlphaModelValidator — Phase 18B new executable types
+# ---------------------------------------------------------------------------
+
+
+def test_historical_volatility_factor_produces_no_execution_warning():
+    m = _model(factors=[_factor(factor_type=AlphaFactorType.HISTORICAL_VOLATILITY)])
+    result = _VALIDATOR.validate(m)
+    assert not any("execution" in w.lower() for w in result.warnings)
+
+
+def test_atr_factor_produces_no_execution_warning():
+    m = _model(factors=[_factor(factor_type=AlphaFactorType.ATR)])
+    result = _VALIDATOR.validate(m)
+    assert not any("execution" in w.lower() for w in result.warnings)
+
+
+def test_historical_volatility_model_is_valid():
+    m = _model(factors=[_factor(factor_type=AlphaFactorType.HISTORICAL_VOLATILITY)])
+    result = _VALIDATOR.validate(m)
+    assert result.valid
+
+
+def test_atr_model_is_valid():
+    m = _model(factors=[_factor(factor_type=AlphaFactorType.ATR)])
+    result = _VALIDATOR.validate(m)
+    assert result.valid
+
+
+# ---------------------------------------------------------------------------
+# AlphaModelValidator — RSI parameter validation (Phase 18B)
+# ---------------------------------------------------------------------------
+
+
+def test_rsi_valid_overbought_passes():
+    m = _model(factors=[_factor(
+        factor_type=AlphaFactorType.RSI,
+        parameters={"overbought": 70, "oversold": 30},
+    )])
+    result = _VALIDATOR.validate(m)
+    assert result.valid
+
+
+def test_rsi_overbought_below_50_is_error():
+    m = _model(factors=[_factor(
+        factor_type=AlphaFactorType.RSI,
+        parameters={"overbought": 40},
+    )])
+    result = _VALIDATOR.validate(m)
+    assert not result.valid
+    assert any("overbought" in e.lower() for e in result.errors)
+
+
+def test_rsi_overbought_above_100_is_error():
+    m = _model(factors=[_factor(
+        factor_type=AlphaFactorType.RSI,
+        parameters={"overbought": 105},
+    )])
+    result = _VALIDATOR.validate(m)
+    assert not result.valid
+
+
+def test_rsi_oversold_above_50_is_error():
+    m = _model(factors=[_factor(
+        factor_type=AlphaFactorType.RSI,
+        parameters={"oversold": 60},
+    )])
+    result = _VALIDATOR.validate(m)
+    assert not result.valid
+    assert any("oversold" in e.lower() for e in result.errors)
+
+
+def test_rsi_overbought_must_exceed_oversold():
+    m = _model(factors=[_factor(
+        factor_type=AlphaFactorType.RSI,
+        parameters={"overbought": 55, "oversold": 55},
+    )])
+    result = _VALIDATOR.validate(m)
+    assert not result.valid
+
+
+def test_rsi_no_parameters_is_valid():
+    m = _model(factors=[_factor(factor_type=AlphaFactorType.RSI, parameters={})])
+    result = _VALIDATOR.validate(m)
+    assert result.valid
+
+
+# ---------------------------------------------------------------------------
+# AlphaModelValidator — ATR parameter validation (Phase 18B)
+# ---------------------------------------------------------------------------
+
+
+def test_atr_valid_multiplier_passes():
+    m = _model(factors=[_factor(
+        factor_type=AlphaFactorType.ATR,
+        parameters={"multiplier": 2.0},
+    )])
+    result = _VALIDATOR.validate(m)
+    assert result.valid
+
+
+def test_atr_zero_multiplier_is_error():
+    m = _model(factors=[_factor(
+        factor_type=AlphaFactorType.ATR,
+        parameters={"multiplier": 0},
+    )])
+    result = _VALIDATOR.validate(m)
+    assert not result.valid
+    assert any("multiplier" in e.lower() for e in result.errors)
+
+
+def test_atr_negative_multiplier_is_error():
+    m = _model(factors=[_factor(
+        factor_type=AlphaFactorType.ATR,
+        parameters={"multiplier": -1.5},
+    )])
+    result = _VALIDATOR.validate(m)
+    assert not result.valid
+
+
+def test_atr_no_parameters_is_valid():
+    m = _model(factors=[_factor(factor_type=AlphaFactorType.ATR, parameters={})])
+    result = _VALIDATOR.validate(m)
+    assert result.valid
 
 
 # ---------------------------------------------------------------------------

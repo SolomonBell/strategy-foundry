@@ -186,6 +186,25 @@ def test_sma_distance_candidate_converts():
     assert dsl.factors[0].factor_type.value == "sma_distance"
 
 
+# Phase 18B — new executable types
+def test_rsi_candidate_converts():
+    c = _candidate(alpha_model=_alpha_model(factors=[_alpha_factor(factor_type=AlphaFactorType.RSI, name="rsi-14", lookback=14)]))
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert dsl.factors[0].factor_type.value == "rsi"
+
+
+def test_historical_volatility_candidate_converts():
+    c = _candidate(alpha_model=_alpha_model(factors=[_alpha_factor(factor_type=AlphaFactorType.HISTORICAL_VOLATILITY, name="hvol-20", lookback=20)]))
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert dsl.factors[0].factor_type.value == "historical_volatility"
+
+
+def test_atr_candidate_converts():
+    c = _candidate(alpha_model=_alpha_model(factors=[_alpha_factor(factor_type=AlphaFactorType.ATR, name="atr-14", lookback=14)]))
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert dsl.factors[0].factor_type.value == "atr"
+
+
 # ---------------------------------------------------------------------------
 # Field mapping
 # ---------------------------------------------------------------------------
@@ -490,14 +509,16 @@ def test_mean_reversion_factor_raises_value_error():
         _ADAPTER.to_quant_dsl(c)
 
 
-def test_rsi_factor_raises_value_error():
+def test_rsi_factor_converts_successfully():
+    # RSI is now executable (Phase 18B)
     c = _candidate(
         alpha_model=_alpha_model(
             factors=[_alpha_factor(factor_type=AlphaFactorType.RSI)]
         )
     )
-    with pytest.raises(ValueError):
-        _ADAPTER.to_quant_dsl(c)
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert dsl is not None
+    assert dsl.factors[0].factor_type.value == "rsi"
 
 
 def test_volume_surprise_factor_raises_value_error():
@@ -521,9 +542,10 @@ def test_unsupported_factor_error_mentions_factor_type():
 
 
 def test_unsupported_factor_error_mentions_supported_types():
+    # Use VOLUME_SURPRISE (still unsupported) to trigger error with supported-type list
     c = _candidate(
         alpha_model=_alpha_model(
-            factors=[_alpha_factor(factor_type=AlphaFactorType.RSI)]
+            factors=[_alpha_factor(factor_type=AlphaFactorType.VOLUME_SURPRISE)]
         )
     )
     with pytest.raises(ValueError, match="momentum"):
