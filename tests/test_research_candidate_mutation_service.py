@@ -800,6 +800,427 @@ def test_validator_warnings_propagate_to_result() -> None:
 
 
 # ---------------------------------------------------------------------------
+# mutate_weights() — Phase 18A
+# ---------------------------------------------------------------------------
+
+
+def _make_two_factor_candidate() -> ResearchCandidate:
+    return _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.7, "direction": "positive"},
+        {"name": "f2-sma", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.3, "direction": "positive"},
+    ])
+
+
+def _make_three_factor_candidate() -> ResearchCandidate:
+    return _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.6, "direction": "positive"},
+        {"name": "f2-sma", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.25, "direction": "positive"},
+        {"name": "f3-return", "factor_type": "return_lookback", "lookback": 126,
+         "weight": 0.15, "direction": "positive"},
+    ])
+
+
+def test_mutate_weights_returns_valid_result() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_two_factor_candidate()
+    er = _make_execution_result(total_trades=50.0)
+    result = ResearchCandidateMutationService().mutate_weights(candidate, er)
+    assert result.valid
+
+
+def test_mutate_weights_produces_mutated_candidate() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_two_factor_candidate()
+    er = _make_execution_result(total_trades=50.0)
+    result = ResearchCandidateMutationService().mutate_weights(candidate, er)
+    assert result.mutated_candidate is not None
+
+
+def test_mutate_weights_does_not_modify_original() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_two_factor_candidate()
+    original_weights = [f.weight for f in candidate.alpha_model.factors]
+    er = _make_execution_result(total_trades=50.0)
+    ResearchCandidateMutationService().mutate_weights(candidate, er)
+    assert [f.weight for f in candidate.alpha_model.factors] == original_weights
+
+
+def test_mutate_weights_produces_normalized_weights() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_two_factor_candidate()
+    er = _make_execution_result(total_trades=50.0)
+    result = ResearchCandidateMutationService().mutate_weights(candidate, er)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    abs_sum = sum(abs(f.weight) for f in mutated.alpha_model.factors)
+    assert abs(abs_sum - 1.0) < 1e-5
+
+
+def test_mutate_weights_errors_on_single_factor() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(lookback=252)
+    er = _make_execution_result(total_trades=50.0)
+    result = ResearchCandidateMutationService().mutate_weights(candidate, er)
+    assert not result.valid
+    assert result.mutated_candidate is None
+
+
+def test_mutate_weights_error_mentions_fewer_than_2() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(lookback=252)
+    er = _make_execution_result(total_trades=50.0)
+    result = ResearchCandidateMutationService().mutate_weights(candidate, er)
+    assert any("2" in e or "fewer" in e for e in result.errors)
+
+
+def test_mutate_weights_increase_direction_boosts_heaviest() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # High trades → increase direction → heaviest (f1 at 0.7) gets bigger
+    candidate = _make_two_factor_candidate()
+    er = _make_execution_result(total_trades=50.0, sharpe=1.0)
+    result = ResearchCandidateMutationService().mutate_weights(candidate, er)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    # f1-momentum (originally heaviest) should have higher weight than f2-sma
+    f1_w = mutated.alpha_model.factors[0].weight
+    f2_w = mutated.alpha_model.factors[1].weight
+    assert f1_w > f2_w
+
+
+def test_mutate_weights_decrease_direction_boosts_lightest() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # Too few trades → decrease direction → lightest (f2 at 0.3) gets bigger
+    candidate = _make_two_factor_candidate()
+    er = _make_execution_result(total_trades=5.0)  # < 10 → decrease
+    result = ResearchCandidateMutationService().mutate_weights(candidate, er)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    f1_w = mutated.alpha_model.factors[0].weight
+    f2_w = mutated.alpha_model.factors[1].weight
+    # After shift: f2 (lightest) gained weight, so difference should shrink
+    original_diff = 0.7 - 0.3
+    new_diff = abs(f1_w - f2_w)
+    assert new_diff < original_diff
+
+
+def test_mutate_weights_errors_when_shift_below_min() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # f2 has weight 0.1 (< 0.05 after losing 0.1) → error
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.9, "direction": "positive"},
+        {"name": "f2", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.1, "direction": "positive"},
+    ])
+    er = _make_execution_result(total_trades=50.0, sharpe=1.0)  # increase → f2 loses
+    result = ResearchCandidateMutationService().mutate_weights(candidate, er)
+    assert not result.valid
+
+
+def test_mutate_weights_is_deterministic() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_two_factor_candidate()
+    er = _make_execution_result(total_trades=50.0)
+    svc = ResearchCandidateMutationService()
+    r1 = svc.mutate_weights(candidate, er)
+    r2 = svc.mutate_weights(candidate, er)
+    assert r1.mutated_candidate is not None
+    assert r2.mutated_candidate is not None
+    w1 = [f.weight for f in r1.mutated_candidate.alpha_model.factors]
+    w2 = [f.weight for f in r2.mutated_candidate.alpha_model.factors]
+    assert w1 == w2
+
+
+# ---------------------------------------------------------------------------
+# add_factor() — Phase 18A
+# ---------------------------------------------------------------------------
+
+
+def test_add_factor_to_single_factor_candidate_returns_valid() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="sma_distance", lookback=50)
+    result = ResearchCandidateMutationService().add_factor(candidate)
+    assert result.valid
+
+
+def test_add_factor_increases_factor_count_by_one() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="sma_distance", lookback=50)
+    original_count = len(candidate.alpha_model.factors)
+    result = ResearchCandidateMutationService().add_factor(candidate)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    assert len(mutated.alpha_model.factors) == original_count + 1
+
+
+def test_add_factor_first_priority_is_momentum() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # Candidate has no MOMENTUM → MOMENTUM should be added first
+    candidate = _make_candidate(factor_type="sma_distance", lookback=50)
+    result = ResearchCandidateMutationService().add_factor(candidate)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    added_types = {f.factor_type.value for f in mutated.alpha_model.factors}
+    assert "momentum" in added_types
+
+
+def test_add_factor_skips_existing_types() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # MOMENTUM already present → should add SMA_DISTANCE
+    candidate = _make_candidate(factor_type="momentum", lookback=252)
+    result = ResearchCandidateMutationService().add_factor(candidate)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    added_types = {f.factor_type.value for f in mutated.alpha_model.factors}
+    assert "sma_distance" in added_types
+
+
+def test_add_factor_returns_normalized_weights() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="sma_distance", lookback=50)
+    result = ResearchCandidateMutationService().add_factor(candidate)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    abs_sum = sum(abs(f.weight) for f in mutated.alpha_model.factors)
+    assert abs(abs_sum - 1.0) < 1e-5
+
+
+def test_add_factor_does_not_modify_original() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="sma_distance", lookback=50)
+    original_count = len(candidate.alpha_model.factors)
+    ResearchCandidateMutationService().add_factor(candidate)
+    assert len(candidate.alpha_model.factors) == original_count
+
+
+def test_add_factor_error_when_all_priority_types_present() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    # All three priority types present
+    candidate = _make_three_factor_candidate()
+    result = ResearchCandidateMutationService().add_factor(candidate)
+    assert not result.valid
+    assert result.mutated_candidate is None
+
+
+def test_add_factor_error_mentions_all_present() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_three_factor_candidate()
+    result = ResearchCandidateMutationService().add_factor(candidate)
+    assert any("all" in e.lower() or "present" in e.lower() for e in result.errors)
+
+
+def test_add_factor_mutation_reason_mentions_new_type() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="sma_distance", lookback=50)
+    result = ResearchCandidateMutationService().add_factor(candidate)
+    assert "momentum" in result.mutation_reason.lower()
+
+
+def test_add_factor_is_deterministic() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_candidate(factor_type="sma_distance", lookback=50)
+    svc = ResearchCandidateMutationService()
+    r1 = svc.add_factor(candidate)
+    r2 = svc.add_factor(candidate)
+    assert r1.mutated_candidate is not None
+    assert r2.mutated_candidate is not None
+    t1 = [f.factor_type.value for f in r1.mutated_candidate.alpha_model.factors]
+    t2 = [f.factor_type.value for f in r2.mutated_candidate.alpha_model.factors]
+    assert t1 == t2
+
+
+# ---------------------------------------------------------------------------
+# remove_low_weight_factor() — Phase 18A
+# ---------------------------------------------------------------------------
+
+
+def test_remove_low_weight_factor_returns_valid() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.9, "direction": "positive"},
+        {"name": "f2", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.1, "direction": "positive"},
+    ])
+    result = ResearchCandidateMutationService().remove_low_weight_factor(candidate)
+    assert result.valid
+
+
+def test_remove_low_weight_factor_reduces_factor_count() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.9, "direction": "positive"},
+        {"name": "f2", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.1, "direction": "positive"},
+    ])
+    result = ResearchCandidateMutationService().remove_low_weight_factor(candidate)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    assert len(mutated.alpha_model.factors) == 1
+
+
+def test_remove_low_weight_factor_removes_correct_factor() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.9, "direction": "positive"},
+        {"name": "f2-low", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.1, "direction": "positive"},
+    ])
+    result = ResearchCandidateMutationService().remove_low_weight_factor(candidate)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    remaining_names = [f.name for f in mutated.alpha_model.factors]
+    assert "f1" in remaining_names
+    assert "f2-low" not in remaining_names
+
+
+def test_remove_low_weight_factor_normalizes_remaining() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.9, "direction": "positive"},
+        {"name": "f2", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.1, "direction": "positive"},
+    ])
+    result = ResearchCandidateMutationService().remove_low_weight_factor(candidate)
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    abs_sum = sum(abs(f.weight) for f in mutated.alpha_model.factors)
+    assert abs(abs_sum - 1.0) < 1e-5
+
+
+def test_remove_low_weight_factor_does_not_modify_original() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.9, "direction": "positive"},
+        {"name": "f2", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.1, "direction": "positive"},
+    ])
+    original_count = len(candidate.alpha_model.factors)
+    ResearchCandidateMutationService().remove_low_weight_factor(candidate)
+    assert len(candidate.alpha_model.factors) == original_count
+
+
+def test_remove_low_weight_factor_error_when_nothing_qualifies() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.6, "direction": "positive"},
+        {"name": "f2", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.4, "direction": "positive"},
+    ])
+    # Both weights > 0.15 threshold → nothing to remove
+    result = ResearchCandidateMutationService().remove_low_weight_factor(candidate)
+    assert not result.valid
+
+
+def test_remove_low_weight_factor_error_when_all_would_be_removed() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.1, "direction": "positive"},
+        {"name": "f2", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.05, "direction": "positive"},
+    ])
+    # Both below 0.15 → removing all leaves 0 factors → error
+    result = ResearchCandidateMutationService().remove_low_weight_factor(candidate, threshold=0.2)
+    assert not result.valid
+
+
+def test_remove_low_weight_factor_custom_threshold() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.8, "direction": "positive"},
+        {"name": "f2", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.2, "direction": "positive"},
+    ])
+    # At default threshold 0.15, f2 (0.2) stays. At threshold=0.25, f2 is removed.
+    result = ResearchCandidateMutationService().remove_low_weight_factor(candidate, threshold=0.25)
+    assert result.valid
+    mutated = result.mutated_candidate
+    assert mutated is not None
+    assert len(mutated.alpha_model.factors) == 1
+
+
+def test_remove_low_weight_factor_mutation_reason_mentions_threshold() -> None:
+    from src.research_pipeline.research_candidate_mutation_service import (
+        ResearchCandidateMutationService,
+    )
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.9, "direction": "positive"},
+        {"name": "f2", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.1, "direction": "positive"},
+    ])
+    result = ResearchCandidateMutationService().remove_low_weight_factor(candidate)
+    assert "0.15" in result.mutation_reason or "threshold" in result.mutation_reason.lower()
+
+
+# ---------------------------------------------------------------------------
 # No network calls
 # ---------------------------------------------------------------------------
 

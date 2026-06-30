@@ -95,27 +95,34 @@ class ResearchCandidateToQuantDSLAdapter:
                 f"ResearchCandidate '{candidate.name}' is invalid: {errors_str}"
             )
 
-        # Step 2 — v1 requires exactly one alpha factor.
+        # Step 2 — map supported AlphaFactorTypes → QuantFactors.
         alpha = candidate.alpha_model
-        if len(alpha.factors) != 1:
-            raise ValueError(
-                f"QuantStrategyDSL v1 supports exactly one alpha factor; "
-                f"candidate '{candidate.name}' has {len(alpha.factors)} factor(s)"
-            )
+        quant_factors: list[QuantFactor] = []
+        unsupported_types: list[str] = []
+        for af in alpha.factors:
+            if af.factor_type in _UNSUPPORTED_ALPHA_TYPES:
+                unsupported_types.append(af.factor_type.value)
+            else:
+                quant_factors.append(QuantFactor(
+                    name=af.name,
+                    factor_type=_ALPHA_TO_QUANT_TYPE[af.factor_type],
+                    lookback=af.lookback,
+                    weight=af.weight,
+                    direction=af.direction,
+                ))
 
-        # Step 3 — map AlphaFactorType → QuantFactorType.
-        af = alpha.factors[0]
-        if af.factor_type in _UNSUPPORTED_ALPHA_TYPES:
+        if not quant_factors:
             supported = ", ".join(
                 t.value for t in sorted(_ALPHA_TO_QUANT_TYPE, key=lambda t: t.value)
             )
+            bad = ", ".join(sorted(unsupported_types))
             raise ValueError(
-                f"AlphaFactorType '{af.factor_type.value}' is not supported by "
-                f"QuantStrategyDSL v1; supported types: {supported}"
+                f"candidate '{candidate.name}' has no alpha factors bridgeable to "
+                f"QuantStrategyDSL v1; unsupported type(s): {bad}. "
+                f"Supported types: {supported}"
             )
-        quant_type = _ALPHA_TO_QUANT_TYPE[af.factor_type]
 
-        # Step 4 — map ExecutionFrequency → rebalance_frequency string.
+        # Step 3 — map ExecutionFrequency → rebalance_frequency string.
         freq = candidate.execution_model.frequency
         if freq not in _EXEC_FREQ_TO_REBALANCE:
             raise ValueError(
@@ -124,16 +131,7 @@ class ResearchCandidateToQuantDSLAdapter:
             )
         rebalance_frequency = _EXEC_FREQ_TO_REBALANCE[freq]
 
-        # Step 5 — build QuantFactor from the single alpha factor.
-        quant_factor = QuantFactor(
-            name=af.name,
-            factor_type=quant_type,
-            lookback=af.lookback,
-            weight=af.weight,
-            direction=af.direction,
-        )
-
-        # Step 6 — build QuantStrategyDSL.
+        # Step 4 — build QuantStrategyDSL.
         # TODO: universe should be promoted to ResearchCandidate or PortfolioModel
         #       in a future phase.  PortfolioModel v1 has no universe field, so
         #       we default to ["SPY"] here.
@@ -141,7 +139,7 @@ class ResearchCandidateToQuantDSLAdapter:
             name=candidate.name,
             description=candidate.description,
             universe=["SPY"],
-            factors=[quant_factor],
+            factors=quant_factors,
             entry_threshold=alpha.entry_threshold,
             exit_threshold=alpha.exit_threshold,
             max_position_pct=candidate.portfolio_model.constraints.max_position_pct,

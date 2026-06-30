@@ -466,22 +466,15 @@ def test_unsupported_factor_no_strategy_spec():
 
 
 # ---------------------------------------------------------------------------
-# Service — multiple alpha factors
+# Service — multiple alpha factors (Phase 18A: multi-factor is now supported)
 # ---------------------------------------------------------------------------
 
 
-def test_multiple_factors_returns_invalid_result():
+def test_multiple_factors_returns_valid_result():
     result = _make_service(_MULTIPLE_FACTORS_RC_JSON).generate_research_candidate(
         _make_input()
     )
-    assert result.valid is False
-
-
-def test_multiple_factors_result_has_errors():
-    result = _make_service(_MULTIPLE_FACTORS_RC_JSON).generate_research_candidate(
-        _make_input()
-    )
-    assert len(result.errors) > 0
+    assert result.valid is True
 
 
 def test_multiple_factors_result_has_candidate():
@@ -489,6 +482,13 @@ def test_multiple_factors_result_has_candidate():
         _make_input()
     )
     assert result.candidate is not None
+
+
+def test_multiple_factors_result_has_strategy_spec():
+    result = _make_service(_MULTIPLE_FACTORS_RC_JSON).generate_research_candidate(
+        _make_input()
+    )
+    assert result.strategy_spec is not None
 
 
 # ---------------------------------------------------------------------------

@@ -271,6 +271,19 @@ class AlphaModelValidator:
                 f"greater than exit_threshold ({model.exit_threshold})"
             )
 
+        # Duplicate factor check (same type AND same lookback = identical)
+        if len(model.factors) > 1:
+            seen_keys: set[tuple[AlphaFactorType, int]] = set()
+            for i, factor in enumerate(model.factors):
+                key = (factor.factor_type, factor.lookback)
+                if key in seen_keys:
+                    errors.append(
+                        f"factor[{i}] '{factor.name}': duplicate factor "
+                        f"(type={factor.factor_type.value}, lookback={factor.lookback}) "
+                        "already defined"
+                    )
+                seen_keys.add(key)
+
         # --- Warnings ---
 
         # Warn if absolute weights do not sum close to 1.0

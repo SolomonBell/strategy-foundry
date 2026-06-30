@@ -1,18 +1,21 @@
 """ResearchCandidateMutationService — deterministic mutation of ResearchCandidates.
 
-Produces a new candidate by adjusting AlphaModel factor lookback windows
-based on execution statistics from a completed research run. Never generates
-new strategies, calls LLMs, or executes backtests.
+Produces a new candidate by adjusting AlphaModel factor parameters based on
+execution statistics from a completed research run.  Never generates new
+strategies, calls LLMs, or executes backtests.
 
-Mutation scope (v1): AlphaModel factor lookbacks only.
-Eligible factor types: momentum, return_lookback, sma_distance.
+Mutation scope:
+  mutate()                  AlphaModel factor lookbacks (v1 behavior, unchanged).
+  mutate_weights()          Redistribute weights among factors.
+  add_factor()              Append a new complementary factor with a starter weight.
+  remove_low_weight_factor() Drop factors below a weight threshold; renormalize.
 
-Mutation direction rules:
-  too_few_trades (< 10): decrease lookback → more signal crossings, more trades
-  low_sharpe (< 0.50):   increase lookback → smoother momentum signal
-  default:               increase lookback → stronger signal persistence
+Mutation direction rules (mutate / mutate_weights):
+  too_few_trades (< 10): decrease lookback / boost secondary signal
+  low_sharpe (< 0.50):   increase lookback / strengthen primary signal
+  default:               increase lookback / strengthen primary signal
 
-Step table (standard quantitative lookback periods in bars):
+Lookback step table (standard quantitative periods in bars):
   [20, 30, 50, 63, 100, 126, 150, 200, 252]
 
 A non-standard lookback snaps to the nearest table value, then steps
@@ -57,6 +60,30 @@ _LOW_TRADES_THRESHOLD: int = 10
 
 # Sharpe below this triggers a "smooth the signal" increase.
 _LOW_SHARPE_THRESHOLD: float = 0.5
+
+# Weight shift applied per mutate_weights() call.
+_WEIGHT_SHIFT_DELTA: float = 0.1
+
+# Minimum allowable factor weight after a shift (prevents zeroing out a factor).
+_MIN_FACTOR_WEIGHT: float = 0.05
+
+# Ordered list of factor types to consider when adding a new factor.
+_ADD_FACTOR_PRIORITY: list[AlphaFactorType] = [
+    AlphaFactorType.MOMENTUM,
+    AlphaFactorType.SMA_DISTANCE,
+    AlphaFactorType.RETURN_LOOKBACK,
+]
+
+# Default lookback for each newly added factor type.
+_NEW_FACTOR_LOOKBACK: dict[AlphaFactorType, int] = {
+    AlphaFactorType.MOMENTUM: 252,
+    AlphaFactorType.SMA_DISTANCE: 50,
+    AlphaFactorType.RETURN_LOOKBACK: 126,
+}
+
+# Weight assigned to a newly added factor; existing weights are scaled by
+# (1 - _NEW_FACTOR_WEIGHT) so the total remains 1.0.
+_NEW_FACTOR_WEIGHT: float = 0.25
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +246,253 @@ class ResearchCandidateMutationService:
             warnings=warnings,
         )
 
+    def mutate_weights(
+        self,
+        candidate: ResearchCandidate,
+        execution_result: ResearchExecutionResult,
+    ) -> ResearchCandidateMutationResult:
+        """Redistribute weights among factors based on execution evidence.
+
+        Transfers ``_WEIGHT_SHIFT_DELTA`` (0.1) weight between the
+        lightest and heaviest factors (by absolute weight).  Direction is
+        determined by the same rules as ``mutate()``.  After the shift,
+        all weights are renormalized so their absolute values sum to 1.0.
+
+        Args:
+            candidate:        The base candidate to mutate.  Never modified.
+            execution_result: Completed execution result supplying direction signals.
+
+        Returns:
+            ResearchCandidateMutationResult.  Errors are returned when the
+            model has fewer than 2 factors or when the shift would reduce any
+            factor weight below ``_MIN_FACTOR_WEIGHT``.
+        """
+        factors = candidate.alpha_model.factors
+        if len(factors) < 2:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason="mutate_weights",
+                errors=["cannot adjust weights: alpha model has fewer than 2 factors"],
+            )
+
+        direction, reason = _determine_direction(execution_result)
+
+        sorted_indices = sorted(range(len(factors)), key=lambda i: abs(factors[i].weight))
+        lightest_idx = sorted_indices[0]
+        heaviest_idx = sorted_indices[-1]
+
+        if direction == "increase":
+            gain_idx, lose_idx = heaviest_idx, lightest_idx
+        else:
+            gain_idx, lose_idx = lightest_idx, heaviest_idx
+
+        new_weights = [f.weight for f in factors]
+        new_weights[gain_idx] += _WEIGHT_SHIFT_DELTA
+        new_weights[lose_idx] -= _WEIGHT_SHIFT_DELTA
+
+        if abs(new_weights[lose_idx]) < _MIN_FACTOR_WEIGHT:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason=f"mutate_weights ({reason})",
+                errors=[
+                    f"weight shift would reduce '{factors[lose_idx].name}' "
+                    f"below minimum {_MIN_FACTOR_WEIGHT}; cannot adjust weights"
+                ],
+            )
+
+        factor_dicts = [dict(f.to_dict()) for f in factors]
+        for i, w in enumerate(new_weights):
+            factor_dicts[i]["weight"] = w
+        factor_dicts = _normalize_weights(factor_dicts)
+
+        candidate_dict = candidate.to_dict()
+        candidate_dict["id"] = str(uuid.uuid4())
+        candidate_dict["status"] = CandidateStatus.DRAFT.value
+        alpha_dict = dict(candidate_dict["alpha_model"])
+        alpha_dict["factors"] = factor_dicts
+        candidate_dict["alpha_model"] = alpha_dict
+
+        mutated = ResearchCandidate.from_dict(candidate_dict)
+        mutation_reason = f"mutate_weights (weight_shift_{direction}): {reason}"
+
+        validation = self._validator.validate(mutated)
+        warnings = list(validation.warnings)
+
+        if not validation.valid:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason=mutation_reason,
+                errors=list(validation.errors),
+                warnings=warnings,
+            )
+
+        return ResearchCandidateMutationResult(
+            original_candidate=candidate,
+            mutated_candidate=mutated,
+            mutation_reason=mutation_reason,
+            warnings=warnings,
+        )
+
+    def add_factor(
+        self,
+        candidate: ResearchCandidate,
+    ) -> ResearchCandidateMutationResult:
+        """Add a new complementary factor to the candidate's alpha model.
+
+        Selects the first factor type from ``_ADD_FACTOR_PRIORITY`` that is
+        not already present in the model.  The new factor receives a weight of
+        ``_NEW_FACTOR_WEIGHT`` (0.25); existing factor weights are scaled by
+        ``1 - _NEW_FACTOR_WEIGHT`` (0.75) so the total remains 1.0.
+
+        Args:
+            candidate: The base candidate to extend.  Never modified.
+
+        Returns:
+            ResearchCandidateMutationResult.  An error is returned when no
+            new factor type can be added (all priority types already present).
+        """
+        existing_types = {f.factor_type for f in candidate.alpha_model.factors}
+        new_type = next(
+            (ft for ft in _ADD_FACTOR_PRIORITY if ft not in existing_types),
+            None,
+        )
+        if new_type is None:
+            present = ", ".join(sorted(t.value for t in existing_types))
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason="add_factor",
+                errors=[
+                    f"no complementary factor type available to add; "
+                    f"all priority types already present ({present})"
+                ],
+            )
+
+        scale = 1.0 - _NEW_FACTOR_WEIGHT
+        scaled_factors = [
+            {**f.to_dict(), "weight": round(f.weight * scale, 6)}
+            for f in candidate.alpha_model.factors
+        ]
+        new_factor: dict[str, Any] = {
+            "name": f"{new_type.value}-{_NEW_FACTOR_LOOKBACK[new_type]}",
+            "factor_type": new_type.value,
+            "lookback": _NEW_FACTOR_LOOKBACK[new_type],
+            "weight": _NEW_FACTOR_WEIGHT,
+            "direction": "positive",
+            "parameters": {},
+        }
+        all_factors = scaled_factors + [new_factor]
+
+        candidate_dict = candidate.to_dict()
+        candidate_dict["id"] = str(uuid.uuid4())
+        candidate_dict["status"] = CandidateStatus.DRAFT.value
+        alpha_dict = dict(candidate_dict["alpha_model"])
+        alpha_dict["factors"] = all_factors
+        candidate_dict["alpha_model"] = alpha_dict
+
+        mutated = ResearchCandidate.from_dict(candidate_dict)
+        mutation_reason = (
+            f"add_factor: added {new_type.value} "
+            f"(lookback={_NEW_FACTOR_LOOKBACK[new_type]}, weight={_NEW_FACTOR_WEIGHT})"
+        )
+
+        validation = self._validator.validate(mutated)
+        warnings = list(validation.warnings)
+
+        if not validation.valid:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason=mutation_reason,
+                errors=list(validation.errors),
+                warnings=warnings,
+            )
+
+        return ResearchCandidateMutationResult(
+            original_candidate=candidate,
+            mutated_candidate=mutated,
+            mutation_reason=mutation_reason,
+            warnings=warnings,
+        )
+
+    def remove_low_weight_factor(
+        self,
+        candidate: ResearchCandidate,
+        threshold: float = 0.15,
+    ) -> ResearchCandidateMutationResult:
+        """Remove factors whose absolute weight falls below *threshold*.
+
+        After removal the remaining factor weights are renormalized so their
+        absolute values sum to 1.0.
+
+        Args:
+            candidate:  The base candidate to prune.  Never modified.
+            threshold:  Factors with ``|weight| < threshold`` are removed.
+                        Defaults to 0.15.
+
+        Returns:
+            ResearchCandidateMutationResult.  Errors are returned when no
+            factors qualify for removal or when removal would leave zero
+            factors.
+        """
+        factors = candidate.alpha_model.factors
+        remove_set = {i for i, f in enumerate(factors) if abs(f.weight) < threshold}
+
+        if not remove_set:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason=f"remove_low_weight_factor (threshold={threshold})",
+                errors=[f"no factors with |weight| < {threshold}; nothing to remove"],
+            )
+
+        remaining = [f for i, f in enumerate(factors) if i not in remove_set]
+        if not remaining:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason=f"remove_low_weight_factor (threshold={threshold})",
+                errors=["removing all low-weight factors would leave no factors; not applied"],
+            )
+
+        remaining_dicts = _normalize_weights([dict(f.to_dict()) for f in remaining])
+        removed_names = [factors[i].name for i in sorted(remove_set)]
+
+        candidate_dict = candidate.to_dict()
+        candidate_dict["id"] = str(uuid.uuid4())
+        candidate_dict["status"] = CandidateStatus.DRAFT.value
+        alpha_dict = dict(candidate_dict["alpha_model"])
+        alpha_dict["factors"] = remaining_dicts
+        candidate_dict["alpha_model"] = alpha_dict
+
+        mutated = ResearchCandidate.from_dict(candidate_dict)
+        mutation_reason = (
+            f"remove_low_weight_factor: removed {removed_names} "
+            f"(|weight| < {threshold})"
+        )
+
+        validation = self._validator.validate(mutated)
+        warnings = list(validation.warnings)
+
+        if not validation.valid:
+            return ResearchCandidateMutationResult(
+                original_candidate=candidate,
+                mutated_candidate=None,
+                mutation_reason=mutation_reason,
+                errors=list(validation.errors),
+                warnings=warnings,
+            )
+
+        return ResearchCandidateMutationResult(
+            original_candidate=candidate,
+            mutated_candidate=mutated,
+            mutation_reason=mutation_reason,
+            warnings=warnings,
+        )
+
 
 # ---------------------------------------------------------------------------
 # Private helpers
@@ -265,6 +539,19 @@ def _determine_direction(
         "increase",
         "increasing lookback for stronger momentum signal persistence",
     )
+
+
+def _normalize_weights(factor_dicts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return copies of *factor_dicts* with weights renormalized to abs-sum 1.0."""
+    abs_sum = sum(abs(float(f["weight"])) for f in factor_dicts)
+    if abs_sum == 0:
+        return [dict(f) for f in factor_dicts]
+    result = []
+    for f in factor_dicts:
+        d = dict(f)
+        d["weight"] = round(float(d["weight"]) / abs_sum, 6)
+        result.append(d)
+    return result
 
 
 def _step_lookback(lookback: int, direction: str) -> tuple[int, str | None]:

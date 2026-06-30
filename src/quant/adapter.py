@@ -92,9 +92,12 @@ class QuantDSLToStrategySpecAdapter:
     def to_strategy_spec(self, dsl: QuantStrategyDSL) -> StrategySpec:
         """Convert *dsl* to a StrategySpec.
 
+        Supports single-factor and multi-factor DSLs.  Single-factor output is
+        byte-for-byte identical to the previous implementation (backward compat).
+
         Raises:
-            ValueError: if the DSL is structurally invalid, contains more than
-                one factor, or uses an unsupported factor type (VOLATILITY).
+            ValueError: if the DSL is structurally invalid or uses an unsupported
+                factor type (VOLATILITY).
         """
         validation = QuantStrategyDSLValidator().validate(dsl)
         if not validation.valid:
@@ -102,23 +105,39 @@ class QuantDSLToStrategySpecAdapter:
                 "DSL validation failed: " + "; ".join(validation.errors)
             )
 
-        if len(dsl.factors) != 1:
-            raise ValueError(
-                f"v1 adapter requires exactly one factor; "
-                f"{len(dsl.factors)} provided."
+        if len(dsl.factors) == 1:
+            # Single-factor: original path (exact backward compatibility).
+            factor = dsl.factors[0]
+            sig_name = _signal_name(factor.factor_type, factor.lookback)
+            entry = _entry_rules(factor.factor_type, factor.lookback)
+            exit_ = _exit_rules(factor.factor_type, factor.lookback)
+            signals = [SignalDefinition(
+                name=sig_name,
+                description=factor.name,
+                lookback=factor.lookback,
+            )]
+        else:
+            # Multi-factor: one SignalDefinition per factor; compose rules.
+            signals = [
+                SignalDefinition(
+                    name=_signal_name(f.factor_type, f.lookback),
+                    description=f.name,
+                    lookback=f.lookback,
+                )
+                for f in dsl.factors
+            ]
+            factor_parts = ", ".join(
+                f"{_signal_name(f.factor_type, f.lookback)} (weight={f.weight})"
+                for f in dsl.factors
             )
-
-        factor = dsl.factors[0]
-
-        sig_name = _signal_name(factor.factor_type, factor.lookback)
-        entry = _entry_rules(factor.factor_type, factor.lookback)
-        exit_ = _exit_rules(factor.factor_type, factor.lookback)
-
-        signal = SignalDefinition(
-            name=sig_name,
-            description=factor.name,
-            lookback=factor.lookback,
-        )
+            entry = (
+                f"Enter when composite weighted score exceeds "
+                f"{dsl.entry_threshold}. Factors: {factor_parts}."
+            )
+            exit_ = (
+                f"Exit when composite weighted score falls below "
+                f"{dsl.exit_threshold}. Factors: {factor_parts}."
+            )
 
         return StrategySpec(
             hypothesis_id=str(uuid.uuid4()),
@@ -134,6 +153,6 @@ class QuantDSLToStrategySpecAdapter:
             position_sizing=f"Fixed fraction: {dsl.max_position_pct:.0%} per position",
             max_position_pct=dsl.max_position_pct,
             benchmark=dsl.benchmark if dsl.benchmark is not None else "SPY",
-            signals=[signal],
+            signals=signals,
             rebalance_frequency=dsl.rebalance_frequency,
         )

@@ -561,20 +561,29 @@ def test_negative_weights_abs_sum_used():
 # ---------------------------------------------------------------------------
 
 
+_SIX_FACTOR_LOOKBACKS = [20, 30, 50, 63, 100, 126]
+
+
 def test_six_factors_produces_warning():
-    factors = [_factor(name=f"f{i}", weight=1.0 / 6) for i in range(6)]
+    factors = [
+        _factor(name=f"f{i}", lookback=_SIX_FACTOR_LOOKBACKS[i], weight=1.0 / 6)
+        for i in range(6)
+    ]
     result = _VALIDATOR.validate(_model(factors=factors))
     assert any("v1" in w.lower() for w in result.warnings)
 
 
 def test_six_factors_model_is_still_valid():
-    factors = [_factor(name=f"f{i}", weight=1.0 / 6) for i in range(6)]
+    factors = [
+        _factor(name=f"f{i}", lookback=_SIX_FACTOR_LOOKBACKS[i], weight=1.0 / 6)
+        for i in range(6)
+    ]
     result = _VALIDATOR.validate(_model(factors=factors))
     assert result.valid
 
 
 def test_five_factors_no_count_warning():
-    factors = [_factor(name=f"f{i}", weight=0.2) for i in range(5)]
+    factors = [_factor(name=f"f{i}", lookback=_SIX_FACTOR_LOOKBACKS[i], weight=0.2) for i in range(5)]
     result = _VALIDATOR.validate(_model(factors=factors))
     assert not any("v1" in w.lower() for w in result.warnings)
 
@@ -630,6 +639,73 @@ def test_return_lookback_factor_no_execution_warning():
     m = _model(factors=[_factor(factor_type=AlphaFactorType.RETURN_LOOKBACK)])
     result = _VALIDATOR.validate(m)
     assert not any("execution" in w.lower() for w in result.warnings)
+
+
+# ---------------------------------------------------------------------------
+# AlphaModelValidator — errors: duplicate factors (Phase 18A)
+# ---------------------------------------------------------------------------
+
+
+def test_duplicate_factor_same_type_and_lookback_is_error():
+    m = _model(factors=[
+        _factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.5),
+        _factor(name="f2", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.5),
+    ])
+    result = _VALIDATOR.validate(m)
+    assert not result.valid
+
+
+def test_duplicate_factor_error_mentions_duplicate():
+    m = _model(factors=[
+        _factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.5),
+        _factor(name="f2", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.5),
+    ])
+    result = _VALIDATOR.validate(m)
+    assert any("duplicate" in e.lower() for e in result.errors)
+
+
+def test_same_type_different_lookback_is_not_duplicate():
+    m = _model(factors=[
+        _factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, lookback=126, weight=0.5),
+        _factor(name="f2", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.5),
+    ])
+    result = _VALIDATOR.validate(m)
+    assert not any("duplicate" in e.lower() for e in result.errors)
+
+
+def test_different_type_same_lookback_is_not_duplicate():
+    m = _model(factors=[
+        _factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.5),
+        _factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE, lookback=252, weight=0.5),
+    ])
+    result = _VALIDATOR.validate(m)
+    assert not any("duplicate" in e.lower() for e in result.errors)
+
+
+def test_three_factors_two_duplicates_produces_error():
+    m = _model(factors=[
+        _factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.34),
+        _factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE, lookback=50, weight=0.33),
+        _factor(name="f3", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.33),
+    ])
+    result = _VALIDATOR.validate(m)
+    assert not result.valid
+
+
+def test_single_factor_no_duplicate_error():
+    m = _model(factors=[_factor(factor_type=AlphaFactorType.MOMENTUM, lookback=252)])
+    result = _VALIDATOR.validate(m)
+    assert not any("duplicate" in e.lower() for e in result.errors)
+
+
+def test_duplicate_factor_error_is_error_not_warning():
+    m = _model(factors=[
+        _factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.5),
+        _factor(name="f2", factor_type=AlphaFactorType.MOMENTUM, lookback=252, weight=0.5),
+    ])
+    result = _VALIDATOR.validate(m)
+    assert any("duplicate" in e.lower() for e in result.errors)
+    assert not any("duplicate" in w.lower() for w in result.warnings)
 
 
 # ---------------------------------------------------------------------------

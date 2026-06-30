@@ -1,10 +1,11 @@
-"""Tests for Phase 13C: ResearchCandidateToStrategySpecAdapter.
+"""Tests for Phase 13C / 18A: ResearchCandidateToStrategySpecAdapter.
 
 Covers:
   - Valid conversions: MOMENTUM, RETURN_LOOKBACK, SMA_DISTANCE → StrategySpec
+  - Multi-factor conversions: two and three supported-type factors
   - Output passes StrategySpecValidator (is_valid=True)
   - Output passes StrategyExecutabilityValidator (executable=True)
-  - Error propagation: invalid candidate, multiple factors, unsupported factor type
+  - Error propagation: invalid candidate, unsupported factor type
   - Injected adapter dependencies are called
   - Default adapters instantiated when not injected
   - Deterministic derived-field output across multiple calls
@@ -273,19 +274,87 @@ def test_invalid_candidate_error_mentions_invalid():
 
 
 # ---------------------------------------------------------------------------
-# Error propagation — multiple factors
+# Multi-factor conversions (Phase 18A)
 # ---------------------------------------------------------------------------
 
 
-def test_multiple_factors_raise_value_error():
+def test_two_factor_candidate_converts_to_strategy_spec():
     two_factor_alpha = _alpha_model(
         factors=[
-            _alpha_factor(name="f1", weight=0.5),
-            _alpha_factor(name="f2", weight=0.5),
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
         ]
     )
-    with pytest.raises(ValueError):
-        _ADAPTER.to_strategy_spec(_candidate(alpha_model=two_factor_alpha))
+    spec = _ADAPTER.to_strategy_spec(_candidate(alpha_model=two_factor_alpha))
+    assert spec is not None
+
+
+def test_two_factor_spec_has_two_signals():
+    two_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
+        ]
+    )
+    spec = _ADAPTER.to_strategy_spec(_candidate(alpha_model=two_factor_alpha))
+    assert len(spec.signals) == 2
+
+
+def test_two_factor_spec_passes_spec_validator():
+    two_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
+        ]
+    )
+    spec = _ADAPTER.to_strategy_spec(_candidate(alpha_model=two_factor_alpha))
+    result = _SPEC_VALIDATOR.validate(spec)
+    assert result.is_valid is True
+
+
+def test_three_factor_spec_has_three_signals():
+    three_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.5),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.3),
+            _alpha_factor(name="f3", factor_type=AlphaFactorType.RETURN_LOOKBACK,
+                          lookback=126, weight=0.2),
+        ]
+    )
+    spec = _ADAPTER.to_strategy_spec(_candidate(alpha_model=three_factor_alpha))
+    assert len(spec.signals) == 3
+
+
+def test_multi_factor_entry_rules_mention_composite():
+    two_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
+        ]
+    )
+    spec = _ADAPTER.to_strategy_spec(_candidate(alpha_model=two_factor_alpha))
+    assert "composite" in spec.entry_rules.lower() or "weighted" in spec.entry_rules.lower()
+
+
+def test_multi_factor_conversion_is_deterministic():
+    two_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
+        ]
+    )
+    c = _candidate(alpha_model=two_factor_alpha)
+    spec1 = _ADAPTER.to_strategy_spec(c)
+    spec2 = _ADAPTER.to_strategy_spec(c)
+    assert spec1.entry_rules == spec2.entry_rules
+    assert spec1.exit_rules == spec2.exit_rules
+    assert len(spec1.signals) == len(spec2.signals)
 
 
 # ---------------------------------------------------------------------------

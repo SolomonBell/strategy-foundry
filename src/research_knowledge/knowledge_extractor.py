@@ -165,6 +165,12 @@ def _build_evidence(result: ResearchExecutionResult) -> dict[str, Any]:
     if result.errors:
         evidence["errors"] = list(result.errors)
 
+    # Factor weights for multi-factor models
+    candidate = result.pipeline_run.result.research_candidate
+    if candidate is not None and len(candidate.alpha_model.factors) > 1:
+        for f in candidate.alpha_model.factors:
+            evidence[f"weight_{f.factor_type.value}_{f.lookback}"] = f.weight
+
     return evidence
 
 
@@ -190,10 +196,19 @@ def _extract_tags(result: ResearchExecutionResult) -> list[str]:
     # Factor type tags from research candidate's alpha model
     candidate = result.pipeline_run.result.research_candidate
     if candidate is not None:
-        for factor in candidate.alpha_model.to_dict().get("factors", []):
-            ft = str(factor.get("factor_type", "")).strip()
-            if ft:
-                tags.add(ft)
+        factors = candidate.alpha_model.factors
+        for factor in factors:
+            tags.add(factor.factor_type.value)
+
+        if len(factors) > 1:
+            tags.add("multi_factor")
+            # Strongest factor (highest abs weight)
+            strongest = max(factors, key=lambda f: abs(f.weight))
+            tags.add(f"strongest_factor_{strongest.factor_type.value}")
+            # Deterministic combination tag (sorted type names)
+            unique_types = sorted({f.factor_type.value for f in factors})
+            if len(unique_types) >= 2:
+                tags.add(f"factor_combo_{'_'.join(unique_types)}")
 
     # Performance tags from backtest metrics
     if result.execution_result is not None:

@@ -215,28 +215,26 @@ def test_volatility_error_message_mentions_volatility():
 
 
 # ---------------------------------------------------------------------------
-# Multiple factors → ValueError
+# Multiple factors → supported (Phase 18A)
 # ---------------------------------------------------------------------------
 
 
-def test_multiple_factors_raises_value_error():
-    import pytest
-    dsl = _dsl(factors=[
-        _factor(factor_type=QuantFactorType.MOMENTUM, lookback=252),
-        _factor(factor_type=QuantFactorType.MOMENTUM, lookback=63),
-    ])
-    with pytest.raises(ValueError):
-        _ADAPTER.to_strategy_spec(dsl)
-
-
-def test_multiple_factors_error_message_mentions_count():
-    import pytest
+def test_two_factors_different_types_converts():
     dsl = _dsl(factors=[
         _factor(factor_type=QuantFactorType.MOMENTUM, lookback=252),
         _factor(name="f2", factor_type=QuantFactorType.RETURN_LOOKBACK, lookback=63),
     ])
-    with pytest.raises(ValueError, match=r"2"):
-        _ADAPTER.to_strategy_spec(dsl)
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert spec is not None
+
+
+def test_two_factors_same_type_different_lookbacks_converts():
+    dsl = _dsl(factors=[
+        _factor(factor_type=QuantFactorType.MOMENTUM, lookback=252),
+        _factor(name="f2", factor_type=QuantFactorType.MOMENTUM, lookback=63),
+    ])
+    spec = _ADAPTER.to_strategy_spec(dsl)
+    assert len(spec.signals) == 2
 
 
 # ---------------------------------------------------------------------------

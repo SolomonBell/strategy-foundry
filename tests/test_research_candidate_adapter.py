@@ -1,11 +1,13 @@
-"""Tests for Phase 13B: ResearchCandidateToQuantDSLAdapter.
+"""Tests for Phase 13B / 18A: ResearchCandidateToQuantDSLAdapter.
 
 Covers:
-  - Valid conversions: MOMENTUM, RETURN_LOOKBACK, SMA_DISTANCE
+  - Valid conversions: MOMENTUM, RETURN_LOOKBACK, SMA_DISTANCE (single-factor)
+  - Multi-factor conversions: two and three supported-type factors
   - Field mapping: name, description, factor attrs, thresholds, max_position_pct,
     rebalance_frequency, holding_period_days, benchmark, universe
-  - Error cases: invalid candidate, multiple factors, unsupported factor types
+  - Error cases: invalid candidate, all-unsupported factor types
     (VOLATILITY, MEAN_REVERSION, RSI, VOLUME_SURPRISE), non-daily frequency
+  - Mixed factor models: unsupported types are silently skipped; supported types pass through
   - Output passes QuantStrategyDSLValidator
   - Deterministic conversion
   - Package export
@@ -267,7 +269,7 @@ def test_benchmark_is_spy():
     assert dsl.benchmark == "SPY"
 
 
-def test_output_has_exactly_one_factor():
+def test_single_factor_output_has_exactly_one_factor():
     dsl = _ADAPTER.to_quant_dsl(_candidate())
     assert len(dsl.factors) == 1
 
@@ -335,32 +337,132 @@ def test_invalid_candidate_error_message_contains_validation_errors():
 
 
 # ---------------------------------------------------------------------------
-# Error cases — multiple factors
+# Multi-factor conversions (Phase 18A)
 # ---------------------------------------------------------------------------
 
 
-def test_multiple_alpha_factors_raises_value_error():
+def test_two_factor_candidate_converts():
     two_factor_alpha = _alpha_model(
         factors=[
-            _alpha_factor(name="f1", weight=0.5),
-            _alpha_factor(name="f2", weight=0.5),
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
         ]
     )
     c = _candidate(alpha_model=two_factor_alpha)
-    with pytest.raises(ValueError):
-        _ADAPTER.to_quant_dsl(c)
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert len(dsl.factors) == 2
 
 
-def test_multiple_factors_error_mentions_count():
+def test_two_factor_output_factor_count():
     two_factor_alpha = _alpha_model(
         factors=[
-            _alpha_factor(name="f1", weight=0.5),
-            _alpha_factor(name="f2", weight=0.5),
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.RETURN_LOOKBACK,
+                          lookback=126, weight=0.4),
         ]
     )
     c = _candidate(alpha_model=two_factor_alpha)
-    with pytest.raises(ValueError, match="2"):
-        _ADAPTER.to_quant_dsl(c)
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert len(dsl.factors) == 2
+
+
+def test_two_factor_output_first_factor_type():
+    two_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
+        ]
+    )
+    c = _candidate(alpha_model=two_factor_alpha)
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert dsl.factors[0].factor_type.value == "momentum"
+
+
+def test_two_factor_output_second_factor_type():
+    two_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
+        ]
+    )
+    c = _candidate(alpha_model=two_factor_alpha)
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert dsl.factors[1].factor_type.value == "sma_distance"
+
+
+def test_two_factor_output_weights_preserved():
+    two_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
+        ]
+    )
+    c = _candidate(alpha_model=two_factor_alpha)
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert dsl.factors[0].weight == 0.6
+    assert dsl.factors[1].weight == 0.4
+
+
+def test_three_factor_candidate_converts():
+    three_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM,
+                          weight=0.5),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.3),
+            _alpha_factor(name="f3", factor_type=AlphaFactorType.RETURN_LOOKBACK,
+                          lookback=126, weight=0.2),
+        ]
+    )
+    c = _candidate(alpha_model=three_factor_alpha)
+    dsl = _ADAPTER.to_quant_dsl(c)
+    assert len(dsl.factors) == 3
+
+
+def test_multi_factor_output_passes_dsl_validator():
+    two_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
+        ]
+    )
+    c = _candidate(alpha_model=two_factor_alpha)
+    dsl = _ADAPTER.to_quant_dsl(c)
+    result = QuantStrategyDSLValidator().validate(dsl)
+    assert result.valid is True
+
+
+def test_mixed_supported_and_unsupported_factors_skips_unsupported():
+    mixed_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.VOLATILITY, weight=0.4),
+        ]
+    )
+    c = _candidate(alpha_model=mixed_alpha)
+    dsl = _ADAPTER.to_quant_dsl(c)
+    # Only the supported factor (MOMENTUM) is preserved
+    assert len(dsl.factors) == 1
+    assert dsl.factors[0].factor_type.value == "momentum"
+
+
+def test_multi_factor_conversion_is_deterministic():
+    two_factor_alpha = _alpha_model(
+        factors=[
+            _alpha_factor(name="f1", factor_type=AlphaFactorType.MOMENTUM, weight=0.6),
+            _alpha_factor(name="f2", factor_type=AlphaFactorType.SMA_DISTANCE,
+                          lookback=50, weight=0.4),
+        ]
+    )
+    c = _candidate(alpha_model=two_factor_alpha)
+    dsl1 = _ADAPTER.to_quant_dsl(c)
+    dsl2 = _ADAPTER.to_quant_dsl(c)
+    assert dsl1.to_dict() == dsl2.to_dict()
 
 
 # ---------------------------------------------------------------------------

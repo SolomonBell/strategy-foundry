@@ -686,6 +686,139 @@ def test_no_network_calls_during_extraction() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Multi-factor extraction (Phase 18A)
+# ---------------------------------------------------------------------------
+
+
+def _make_multi_factor_candidate(factors: list[dict]) -> ResearchCandidate:
+    """Return a ResearchCandidate with the given factors list."""
+    d = _base_candidate_dict()
+    d["alpha_model"]["factors"] = factors
+    return ResearchCandidate.from_dict(d)
+
+
+def _two_factor_candidate() -> ResearchCandidate:
+    return _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.6, "direction": "positive"},
+        {"name": "f2-sma", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.4, "direction": "positive"},
+    ])
+
+
+def _three_factor_candidate() -> ResearchCandidate:
+    return _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.6, "direction": "positive"},
+        {"name": "f2-sma", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.25, "direction": "positive"},
+        {"name": "f3-return", "factor_type": "return_lookback", "lookback": 126,
+         "weight": 0.15, "direction": "positive"},
+    ])
+
+
+def test_multi_factor_tag_added_for_two_factor_candidate() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result(candidate=_two_factor_candidate())
+    entry = extractor.extract(result)
+    assert "multi_factor" in entry.tags
+
+
+def test_multi_factor_tag_not_added_for_single_factor() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result()  # default single-factor candidate
+    entry = extractor.extract(result)
+    assert "multi_factor" not in entry.tags
+
+
+def test_multi_factor_all_type_tags_present() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result(candidate=_two_factor_candidate())
+    entry = extractor.extract(result)
+    assert "momentum" in entry.tags
+    assert "sma_distance" in entry.tags
+
+
+def test_strongest_factor_tag_identifies_heaviest() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result(candidate=_two_factor_candidate())
+    entry = extractor.extract(result)
+    # f1-momentum has weight 0.6 (heaviest)
+    assert "strongest_factor_momentum" in entry.tags
+
+
+def test_factor_combo_tag_contains_both_types_sorted() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result(candidate=_two_factor_candidate())
+    entry = extractor.extract(result)
+    # "momentum" < "sma_distance" alphabetically → factor_combo_momentum_sma_distance
+    assert "factor_combo_momentum_sma_distance" in entry.tags
+
+
+def test_factor_combo_tag_three_factors() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result(candidate=_three_factor_candidate())
+    entry = extractor.extract(result)
+    assert "factor_combo_momentum_return_lookback_sma_distance" in entry.tags
+
+
+def test_multi_factor_evidence_contains_weight_keys() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result(candidate=_two_factor_candidate())
+    entry = extractor.extract(result)
+    weight_keys = [k for k in entry.supporting_evidence if k.startswith("weight_")]
+    assert len(weight_keys) == 2
+
+
+def test_multi_factor_evidence_weight_key_format() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result(candidate=_two_factor_candidate())
+    entry = extractor.extract(result)
+    assert "weight_momentum_252" in entry.supporting_evidence
+    assert "weight_sma_distance_50" in entry.supporting_evidence
+
+
+def test_multi_factor_evidence_weight_values_correct() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result(candidate=_two_factor_candidate())
+    entry = extractor.extract(result)
+    assert entry.supporting_evidence["weight_momentum_252"] == 0.6
+    assert entry.supporting_evidence["weight_sma_distance_50"] == 0.4
+
+
+def test_single_factor_evidence_has_no_weight_keys() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result()  # single-factor
+    entry = extractor.extract(result)
+    weight_keys = [k for k in entry.supporting_evidence if k.startswith("weight_")]
+    assert len(weight_keys) == 0
+
+
+def test_multi_factor_extraction_is_deterministic() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    result = _make_full_result(candidate=_two_factor_candidate())
+    entry1 = extractor.extract(result)
+    entry2 = extractor.extract(result)
+    assert entry1.tags == entry2.tags
+    assert entry1.supporting_evidence == entry2.supporting_evidence
+
+
+def test_multi_factor_strongest_tag_reflects_actual_heaviest() -> None:
+    extractor = ResearchKnowledgeExtractor()
+    # Make sma_distance the heaviest
+    candidate = _make_multi_factor_candidate([
+        {"name": "f1-momentum", "factor_type": "momentum", "lookback": 252,
+         "weight": 0.3, "direction": "positive"},
+        {"name": "f2-sma", "factor_type": "sma_distance", "lookback": 50,
+         "weight": 0.7, "direction": "positive"},
+    ])
+    result = _make_full_result(candidate=candidate)
+    entry = extractor.extract(result)
+    assert "strongest_factor_sma_distance" in entry.tags
+    assert "strongest_factor_momentum" not in entry.tags
+
+
+# ---------------------------------------------------------------------------
 # Package-level imports
 # ---------------------------------------------------------------------------
 

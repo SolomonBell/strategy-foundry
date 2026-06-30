@@ -948,15 +948,15 @@ def test_execute_candidate_result_is_valid_on_success() -> None:
 
 def test_execute_candidate_adapter_error_returns_error_result() -> None:
     """A candidate that fails adapter conversion should return an error result."""
-    # Multi-factor candidate is unsupported by the v1 adapter (requires exactly 1 factor).
+    # All-unsupported-type candidate (VOLATILITY has no QuantDSL bridge) forces adapter error.
     bad_dict = _base_candidate_dict()
-    bad_dict["alpha_model"]["factors"].append({
-        "name": "extra-factor",
-        "factor_type": "momentum",
-        "lookback": 50,
-        "weight": 0.5,
+    bad_dict["alpha_model"]["factors"] = [{
+        "name": "vol-factor",
+        "factor_type": "volatility",
+        "lookback": 20,
+        "weight": 1.0,
         "direction": "positive",
-    })
+    }]
     bad_candidate = ResearchCandidate.from_dict(bad_dict)
     svc, _, _, _, _ = _make_exec_service()
     result = svc.execute_candidate(bad_candidate)
