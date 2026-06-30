@@ -771,6 +771,77 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    # research-demo
+    research_demo_p = subparsers.add_parser(
+        "research-demo",
+        help=(
+            "Run the full Strategy Foundry research pipeline end-to-end: "
+            "AI hypothesis → AI candidate generation → StrategySpec → backtest → "
+            "score → analysis → persist."
+        ),
+    )
+    research_demo_p.add_argument(
+        "hypothesis",
+        metavar="HYPOTHESIS",
+        help="Research hypothesis or prompt for the AI pipeline",
+    )
+    research_demo_p.add_argument(
+        "--universe",
+        nargs="+",
+        default=["SPY"],
+        metavar="SYMBOL",
+        help="Ticker symbols for the strategy universe (default: SPY)",
+    )
+    research_demo_p.add_argument(
+        "--provider",
+        default="mock",
+        choices=["mock", "claude"],
+        help=(
+            "LLM provider: mock (no API key) or claude "
+            "(requires ANTHROPIC_API_KEY). Default: mock"
+        ),
+    )
+    research_demo_p.add_argument(
+        "--model",
+        default="claude-sonnet-4-5",
+        metavar="MODEL",
+        help="Model name when --provider claude is selected (default: claude-sonnet-4-5)",
+    )
+    research_demo_p.add_argument(
+        "--start-date",
+        default=None,
+        metavar="YYYY-MM-DD",
+        dest="start_date",
+        help="Evaluation start date (stored as run metadata)",
+    )
+    research_demo_p.add_argument(
+        "--end-date",
+        default=None,
+        metavar="YYYY-MM-DD",
+        dest="end_date",
+        help="Evaluation end date (stored as run metadata)",
+    )
+    research_demo_p.add_argument(
+        "--store-dir",
+        default="data/research_execution_results",
+        metavar="DIR",
+        dest="store_dir",
+        help=(
+            "Directory for persisting ResearchExecutionResult records "
+            "(default: data/research_execution_results)"
+        ),
+    )
+    research_demo_p.add_argument(
+        "--backtest-mode",
+        default="simulated",
+        choices=["simulated", "real"],
+        dest="backtest_mode",
+        help=(
+            "Backtest engine: simulated (fast, synthetic metrics) or real "
+            "(requires lean CLI + Docker). Default: simulated"
+        ),
+    )
+
     # help (explicit subcommand — same as --help but friendlier)
     subparsers.add_parser("help", help="Show this help message and exit")
 
@@ -2771,6 +2842,112 @@ def cmd_env_check() -> int:
 
 
 # ---------------------------------------------------------------------------
+# research-demo
+# ---------------------------------------------------------------------------
+
+
+def _build_research_demo_runner(args: argparse.Namespace):
+    """Build ResearchDemoRunner from CLI args.  Monkeypatchable for testing."""
+    import argparse as _ap
+
+    from src.research_pipeline.research_demo_runner import ResearchDemoRunner
+    from src.research_pipeline.research_execution_store import ResearchExecutionStore
+
+    # Build the execution service using the shared helper, but redirect its
+    # internal pipeline-run store to the default location so that --store-dir
+    # controls only the ResearchExecutionResult persistence path.
+    svc_args = _ap.Namespace(**vars(args))
+    svc_args.store_dir = "data/research_pipeline_runs"
+    service = _build_research_execution_service(svc_args)
+    store = ResearchExecutionStore(root_dir=args.store_dir)
+    return ResearchDemoRunner(execution_service=service, store=store)
+
+
+def cmd_research_demo(args: argparse.Namespace) -> int:
+    """Run the full research pipeline end-to-end and print a summary."""
+    universe = [s.strip() for s in args.universe if s.strip()]
+    if not universe:
+        print("Error: --universe must contain at least one symbol.", file=sys.stderr)
+        return 1
+
+    try:
+        runner = _build_research_demo_runner(args)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    metadata: dict = {}
+    if getattr(args, "start_date", None):
+        metadata["start_date"] = args.start_date
+    if getattr(args, "end_date", None):
+        metadata["end_date"] = args.end_date
+
+    result = runner.run(
+        hypothesis=args.hypothesis,
+        universe=universe,
+        metadata=metadata if metadata else None,
+    )
+
+    store_path = Path(args.store_dir) / f"{result.id}.json"
+
+    print("Research Demo")
+    print()
+    print(f"Provider:    {args.provider}")
+    print(f"Run ID:      {result.id}")
+
+    spec = result.pipeline_run.result.strategy_spec
+    candidate = result.pipeline_run.result.research_candidate
+
+    if spec is not None:
+        print(f"Strategy:    {spec.name}")
+
+    if candidate is not None and candidate.alpha_model is not None:
+        factor_parts = [
+            f"{f.factor_type.value} ({f.weight:.2f})"
+            for f in candidate.alpha_model.factors
+        ]
+        print(f"Factors:     {', '.join(factor_parts)}")
+
+    if result.execution_result is not None:
+        print(f"Backtest:    {result.execution_result.status.value.upper()}")
+        metrics = result.execution_result.metrics or {}
+        sharpe = metrics.get("sharpe_ratio")
+        drawdown = metrics.get("max_drawdown_pct")
+        if sharpe is not None:
+            print(f"Sharpe:      {sharpe:.4f}")
+        if drawdown is not None:
+            print(f"Drawdown:    {drawdown:.2f}%")
+    else:
+        print("Backtest:    NOT RUN")
+
+    if result.score_result is not None:
+        status_label = "PASS" if result.score_result.passed else "FAIL"
+        print(f"Score:       {result.score_result.score:.1f} / 100  [{status_label}]")
+
+    if result.analysis_report is not None:
+        summary = result.analysis_report.executive_summary
+        if summary:
+            short = summary[:150] + ("..." if len(summary) > 150 else "")
+            print(f"Analysis:    {short}")
+
+    print(f"Saved:       {store_path}")
+
+    if result.errors:
+        print()
+        print(f"Errors ({len(result.errors)}):")
+        for err in result.errors:
+            print(f"  • {err}", file=sys.stderr)
+
+    if result.warnings:
+        print()
+        print(f"Warnings ({len(result.warnings)}):")
+        for warn in result.warnings:
+            print(f"  • {warn}")
+
+    return 0 if result.valid else 1
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -2826,6 +3003,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run_ai_batch(args)
     if args.command == "inspect-ai-batch":
         return cmd_inspect_ai_batch(args)
+    if args.command == "research-demo":
+        return cmd_research_demo(args)
     if args.command == "env-check":
         return cmd_env_check()
 
