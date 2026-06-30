@@ -230,3 +230,4 @@ lean-workspace/
 
 # Strategy Foundry data cache (downloaded OHLCV, not source-controlled)
 data/cache/
+data/research_pipeline_runs/*.json
