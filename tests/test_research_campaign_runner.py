@@ -317,7 +317,8 @@ class TestResearchCampaignRunnerUnit:
         fake_runner = _FakeDemoRunner([_make_execution_result()])
         campaign = ResearchCampaignRunner(demo_runner=fake_runner, universe=["SPY"])
         campaign.run_campaign("momentum predicts returns", iterations=1)
-        assert fake_runner.calls[0][0] == "momentum predicts returns"
+        # Each iteration receives an angle-expanded prompt that includes the original.
+        assert "momentum predicts returns" in fake_runner.calls[0][0]
 
     def test_run_campaign_passes_universe_to_runner(self):
         fake_runner = _FakeDemoRunner([_make_execution_result()])

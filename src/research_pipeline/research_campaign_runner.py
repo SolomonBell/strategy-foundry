@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from src.research_pipeline.campaign_prompt_angles import build_iteration_prompt, get_angle
+
 if TYPE_CHECKING:
     from src.research_pipeline.research_demo_runner import ResearchDemoRunner
     from src.research_pipeline.research_execution_service import ResearchExecutionResult
@@ -192,9 +194,17 @@ class ResearchCampaignRunner:
         accumulated_errors: list[str] = []
         accumulated_warnings: list[str] = []
 
-        for _ in range(iterations):
+        for i in range(iterations):
+            angle = get_angle(i)
+            expanded_prompt = build_iteration_prompt(prompt, i)
+            iteration_metadata: dict[str, Any] = {
+                "research_angle": angle.name,
+                "iteration_index": i,
+            }
             try:
-                result = self._demo_runner.run(prompt, self._universe)
+                result = self._demo_runner.run(
+                    expanded_prompt, self._universe, metadata=iteration_metadata
+                )
             except Exception as exc:  # noqa: BLE001
                 accumulated_errors.append(f"iteration exception: {exc}")
                 all_results.append(_make_error_sentinel(prompt, str(exc)))
