@@ -235,3 +235,6 @@ data/research_pipeline_runs/*.json
 data/research_execution_results/*.json
 data/research_campaigns/*.json
 data/research_knowledge/*.json
+data/research_execution_results/*.json
+data/research_campaigns/*.json
+data/research_knowledge/*.json
