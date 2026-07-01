@@ -570,7 +570,8 @@ def test_one_sma_signal_produces_crossover_warning():
 
 
 def test_non_sma_signals_produce_warning():
-    ir = _make_ir(signals=[SignalIR("rsi_14", 14, "RSI-14")])
+    # Use a truly unrecognised signal (rsi_14 is now supported — no warning expected).
+    ir = _make_ir(signals=[SignalIR("custom_indicator_99", 99, "unknown")])
     gc = LeanProjectGenerator().generate(ir)
     assert len(gc.warnings) > 0
 
@@ -1355,7 +1356,8 @@ def test_momentum_spec_no_sma_warning():
 
 
 def test_non_momentum_non_sma_still_warns():
-    ir = _make_ir(signals=[SignalIR("rsi_14", 14, "RSI-14")])
+    # Use a truly unrecognised signal (rsi_14 is now supported — no warning expected).
+    ir = _make_ir(signals=[SignalIR("custom_indicator_99", 99, "unknown")])
     gc = LeanProjectGenerator().generate(ir)
     assert len(gc.warnings) > 0
 

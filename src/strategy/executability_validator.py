@@ -4,19 +4,23 @@ Checks whether a StrategySpec can be translated into *real* executable trading
 logic by the current deterministic compiler and LEAN project generator.  No AI,
 no backtest, no external calls, no filesystem access.
 
-The current LEAN generator (src/generators/lean.py) supports one pattern:
+Supported signal families (produce real LEAN trading logic — no TODO stubs):
 
-    Two or more signals whose names match ``sma_<integer>`` (e.g. sma_50, sma_200)
-    → generates a golden-cross / death-cross on_data body with live set_holdings /
-      liquidate calls.
+    sma_<integer>       → SMA crossover (two+ signals) or price-vs-SMA regime filter (one).
+    return_<integer>    → N-bar price return lookback (long when positive).
+    momentum_<integer>  → N-bar price momentum lookback (long when positive).
+    rsi_<integer>       → RSI mean-reversion (enter <30 oversold, exit >70 overbought).
+    hvol_<integer>      → Historical-volatility regime filter (enter <20% ann., exit >30%).
+    atr_<integer>       → ATR normalised filter (enter ATR/price <2%, exit >4%).
 
-All other signal types emit TODO stubs — the generated algorithm compiles but
-executes zero trades.  This validator surfaces those gaps before an expensive
-LEAN/Docker run is attempted.
+Mixing SMA signals with any oscillator (rsi/hvol/atr) or momentum signals is not
+supported — use a single signal family per spec.
+
+Mixing oscillator signals together (rsi + hvol + atr + momentum, without SMA) is
+supported and generates a composite AND-entry / OR-exit strategy.
 
 Derivation:
-    _detect_sma_signals() in lean.py uses re.match(r"^sma_<n>$", s.name).
-    _lean_ondata_single / _lean_ondata_multi require len(sma_sigs) >= 2.
+    Signal patterns mirror lean.py detector regexes.
     rebalance_frequency is stored in the IR but not used in _build_lean_code().
     stop_loss_pct appears only as a comment (TODO) in the generated code.
 """
@@ -50,6 +54,11 @@ _UNSUPPORTED_RULE_KEYWORDS: list[tuple[re.Pattern[str], str]] = [
 # Matches return_<integer> and momentum_<integer> signal names.
 # Mirrors lean.py _MOMENTUM_SIGNAL_RE — maintained independently.
 _MOMENTUM_SIGNAL_RE: re.Pattern[str] = re.compile(r"^(return|momentum)_(\d+)$")
+
+# Oscillator signal patterns — mirrors lean.py detector regexes.
+_RSI_SIGNAL_RE: re.Pattern[str] = re.compile(r"^rsi_(\d+)$")
+_HVOL_SIGNAL_RE: re.Pattern[str] = re.compile(r"^hvol_(\d+)$")
+_ATR_SIGNAL_RE: re.Pattern[str] = re.compile(r"^atr_(\d+)$")
 
 # Keywords confirming positive-return entry intent.
 _MOMENTUM_ENTRY_KEYWORDS: frozenset[str] = frozenset(
@@ -177,20 +186,24 @@ class StrategyExecutabilityValidator:
 
         # ------------------------------------------------------------------
         # 1. Signal analysis
-        #    Signals are classified into three categories:
-        #      • SMA   — name matches ^sma_\d+$
-        #      • Momentum — name matches ^(return|momentum)_\d+$
-        #      • Unknown — anything else → TODO stub, no trades execute
+        #    Signals are classified into four families:
+        #      • SMA        — name matches ^sma_\d+$
+        #      • Momentum   — name matches ^(return|momentum)_\d+$
+        #      • Oscillator — name matches ^(rsi|hvol|atr)_\d+$
+        #      • Unknown    — anything else → TODO stub, no trades execute
         #
         #    Supported execution paths:
-        #      • SMA × 2+  → golden-cross / death-cross crossover
-        #      • SMA × 1   → price-vs-SMA regime filter (if rules match)
-        #      • Momentum × 1, no SMA → rolling-window lookback (if rules match)
+        #      • SMA × 2+               → golden-cross / death-cross crossover
+        #      • SMA × 1                → price-vs-SMA regime filter (if rules match)
+        #      • Momentum × 1, no SMA  → rolling-window lookback (if rules match)
+        #      • Oscillator (any count) → composite AND-entry / OR-exit strategy
+        #        (momentum may be mixed with oscillator signals — no SMA allowed)
         #
-        #    Mixed SMA + momentum in one spec is not supported.
+        #    Mixing SMA with any other family is not supported.
         # ------------------------------------------------------------------
         sma_signals = []
         momentum_signals = []
+        oscillator_signals = []  # rsi_<n>, hvol_<n>, atr_<n>
 
         if not spec.signals:
             errors.append(
@@ -207,27 +220,39 @@ class StrategyExecutabilityValidator:
                     )
                 elif _MOMENTUM_SIGNAL_RE.match(sig.name):
                     momentum_signals.append(sig)
+                elif (
+                    _RSI_SIGNAL_RE.match(sig.name)
+                    or _HVOL_SIGNAL_RE.match(sig.name)
+                    or _ATR_SIGNAL_RE.match(sig.name)
+                ):
+                    oscillator_signals.append(sig)
+                    supported.append(
+                        f"Oscillator signal: {sig.name} (lookback {sig.lookback})"
+                    )
                 else:
                     errors.append(
                         f"Signal '{sig.name}' does not match any supported "
-                        f"pattern (sma_<integer>, return_<integer>, or "
-                        f"momentum_<integer>); the generator emits a TODO "
-                        f"stub — no real indicator or trading logic is produced "
-                        f"for this signal."
+                        f"pattern (sma_<integer>, return_<integer>, momentum_<integer>, "
+                        f"rsi_<integer>, hvol_<integer>, or atr_<integer>); the generator "
+                        f"emits a TODO stub — no real indicator or trading logic is "
+                        f"produced for this signal."
                     )
                     unsupported.append(f"Unsupported signal: {sig.name}")
 
-            if sma_signals and momentum_signals:
-                # Mixed types — no combined strategy is supported.
+            has_oscillator = bool(oscillator_signals)
+
+            if sma_signals and (momentum_signals or has_oscillator):
+                # SMA mixed with any other family — not supported.
+                mixed_names = [s.name for s in momentum_signals + oscillator_signals]
                 errors.append(
-                    "Mixed SMA and return/momentum signals are not supported; "
-                    "use either SMA signals (sma_<n>) for crossover or regime "
-                    "filter strategies, or return/momentum signals "
-                    "(return_<n> / momentum_<n>) for lookback strategies — not both."
+                    "Mixed SMA and oscillator/momentum signals are not supported; "
+                    "use SMA signals (sma_<n>) alone for crossover or regime filter "
+                    "strategies, or use oscillator/momentum signals without SMA — "
+                    f"conflicting signals: {', '.join(mixed_names)}."
                 )
-                for sig in momentum_signals:
+                for sig in momentum_signals + oscillator_signals:
                     unsupported.append(
-                        f"Return/momentum signal (mixed with SMA): {sig.name}"
+                        f"Signal mixed with SMA (unsupported): {sig.name}"
                     )
 
             elif sma_signals:
@@ -253,8 +278,20 @@ class StrategyExecutabilityValidator:
                 else:
                     supported.append("SMA crossover (golden-cross / death-cross)")
 
+            elif has_oscillator and not errors:
+                # Oscillator composite path — momentum may be mixed in without SMA.
+                # No rule-prose check required: signal names alone determine the path.
+                for sig in momentum_signals:
+                    supported.append(
+                        f"Momentum signal (oscillator composite): {sig.name} "
+                        f"(lookback {sig.lookback})"
+                    )
+                supported.append(
+                    "Oscillator composite strategy (AND entry / OR exit)"
+                )
+
             elif momentum_signals and not errors:
-                # Return/momentum-only path; no prior unknown-signal errors.
+                # Pure return/momentum-only path; no prior unknown-signal errors.
                 if (
                     len(momentum_signals) == 1
                     and _is_momentum_lookback_spec(spec.entry_rules, spec.exit_rules)

@@ -13,13 +13,22 @@ ModuleNotFoundError — this is expected.
 
 API style: uses the modern snake_case Python API introduced in LEAN 2.0
 (e.g. initialize / on_data / set_start_date / set_holdings / liquidate).
-Indicator factories (self.SMA, self.EMA) and .NET object properties
+Indicator factories (self.SMA, self.RSI, self.ATR) and .NET object properties
 (indicator.IsReady, indicator.Current.Value, holding.Invested) remain
 PascalCase — they are .NET bindings, not LEAN Python aliases.
 
-SMA crossover logic is generated automatically when signal names match the
-pattern sma_<number> (e.g. sma_50, sma_200).  Two SMA signals produce a
-golden-cross/death-cross entry/exit.  Other signal types emit TODO stubs.
+Supported signal families (all produce real trading logic — no TODO stubs):
+  sma_<n>          : SMA crossover (golden/death cross) or price-vs-SMA regime filter.
+  return_<n>       : N-bar price return lookback (long when positive).
+  momentum_<n>     : N-bar price momentum lookback (long when positive).
+  rsi_<n>          : RSI mean-reversion — enter oversold (<30), exit overbought (>70).
+  hvol_<n>         : Historical-volatility regime — enter low-vol (<20% ann.),
+                     exit high-vol (>30% ann.) using a log-return RollingWindow.
+  atr_<n>          : ATR normalised filter — enter when ATR/price < 2%,
+                     exit when ATR/price > 4% (default multiplier 2.0).
+
+Mixed oscillator strategies (any combination of rsi_, hvol_, atr_, momentum_
+without SMA signals) generate a composite AND-entry / OR-exit on_data body.
 
 Stop-loss is noted as a placeholder comment only — full risk management
 wiring is planned for the LEANEngine Phase 3B integration.
@@ -60,6 +69,27 @@ _MOMENTUM_SIGNAL_RE: re.Pattern[str] = re.compile(r"^(return|momentum)_(\d+)$")
 def _detect_momentum_signals(signals: list[SignalIR]) -> list[SignalIR]:
     """Return signals whose names match return_<integer> or momentum_<integer>."""
     return [s for s in signals if _MOMENTUM_SIGNAL_RE.match(s.name)]
+
+
+# Matches rsi_<integer>, hvol_<integer>, atr_<integer> signal names.
+_RSI_SIGNAL_RE: re.Pattern[str] = re.compile(r"^rsi_(\d+)$")
+_HVOL_SIGNAL_RE: re.Pattern[str] = re.compile(r"^hvol_(\d+)$")
+_ATR_SIGNAL_RE: re.Pattern[str] = re.compile(r"^atr_(\d+)$")
+
+
+def _detect_rsi_signals(signals: list[SignalIR]) -> list[SignalIR]:
+    """Return signals whose names match rsi_<integer> (e.g. rsi_14)."""
+    return [s for s in signals if _RSI_SIGNAL_RE.match(s.name)]
+
+
+def _detect_hvol_signals(signals: list[SignalIR]) -> list[SignalIR]:
+    """Return signals whose names match hvol_<integer> (e.g. hvol_63)."""
+    return [s for s in signals if _HVOL_SIGNAL_RE.match(s.name)]
+
+
+def _detect_atr_signals(signals: list[SignalIR]) -> list[SignalIR]:
+    """Return signals whose names match atr_<integer> (e.g. atr_14)."""
+    return [s for s in signals if _ATR_SIGNAL_RE.match(s.name)]
 
 
 # Keywords confirming positive-return / above-lookback entry intent.
@@ -151,9 +181,13 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
     """
     sma_sigs = _detect_sma_signals(ir.signals)
     momentum_sigs = _detect_momentum_signals(ir.signals)
-    other_sigs = [
-        s for s in ir.signals if s not in sma_sigs and s not in momentum_sigs
-    ]
+    rsi_sigs = _detect_rsi_signals(ir.signals)
+    hvol_sigs = _detect_hvol_signals(ir.signals)
+    atr_sigs = _detect_atr_signals(ir.signals)
+    known_ids = {id(s) for s in sma_sigs + momentum_sigs + rsi_sigs + hvol_sigs + atr_sigs}
+    other_sigs = [s for s in ir.signals if id(s) not in known_ids]
+    # True when any oscillator-family signal is present.
+    has_oscillator = bool(rsi_sigs or hvol_sigs or atr_sigs)
     resolution = _resolution_from_frequency(ir.frequency)
     stop_disp = _stop_display(ir.risk_management.stop_loss_pct)
     single_sym = len(ir.symbols) == 1
@@ -253,6 +287,41 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
                     for sym in ir.symbols
                 )
                 L.append(f"        self.{sig.name} = " + "{" + entries + "}")
+    elif has_oscillator:
+        # RSI, HVOL, ATR (optionally combined with momentum) — oscillator composite path.
+        L.append("        # RSI indicators (mean-reversion)")
+        for sig in rsi_sigs:
+            L.append(f"        # {sig.name}: {sig.description}")
+            L.append(
+                f"        self.{sig.name} = "
+                f'self.RSI("{primary}", {sig.lookback}, '
+                f"MovingAverageType.WILDERS, {resolution})"
+            )
+        if hvol_sigs:
+            L.append("        # Historical-volatility rolling-window buffers")
+        for sig in hvol_sigs:
+            L.append(f"        # {sig.name}: {sig.description}")
+            L.append(
+                f"        self._{sig.name}_closes = "
+                f"RollingWindow[float]({sig.lookback + 1})"
+            )
+        if atr_sigs:
+            L.append("        # ATR indicators (normalised volatility filter)")
+        for sig in atr_sigs:
+            L.append(f"        # {sig.name}: {sig.description}")
+            L.append(
+                f"        self.{sig.name} = "
+                f'self.ATR("{primary}", {sig.lookback}, '
+                f"MovingAverageType.WILDERS, {resolution})"
+            )
+        if momentum_sigs:
+            L.append("        # Return/momentum lookback windows (mixed with oscillators)")
+        for sig in momentum_sigs:
+            L.append(f"        # {sig.name}: {sig.description}")
+            L.append(
+                f"        self.{sig.name}_window = "
+                f"RollingWindow[float]({sig.lookback + 1})"
+            )
     elif momentum_sigs:
         L.append("        # Return/momentum lookback windows")
         for sig in momentum_sigs:
@@ -266,7 +335,7 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
                 f"RollingWindow[float]({sig.lookback + 1})"
             )
     else:
-        L.append("        # No recognized SMA or return/momentum signals found in this spec")
+        L.append("        # No recognized signals found in this spec")
         L.append("        # TODO: Define indicators for your signal types")
 
     if other_sigs:
@@ -308,6 +377,8 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
             L.append(
                 f"        # TODO: Implement entry/exit using self.{sig.name}.Current.Value"
             )
+    elif has_oscillator and single_sym:
+        _lean_ondata_oscillator(L, rsi_sigs, hvol_sigs, atr_sigs, momentum_sigs, ir)
     elif (
         momentum_sigs
         and single_sym
@@ -398,6 +469,138 @@ def _lean_ondata_single_regime(
     L.append(f"            self.set_holdings(symbol, {max_pct})")
     L.append("")
     L.append("        elif is_invested and price < sma_value:")
+    for cond in ir.exit_conditions:
+        L.append(f"            # {cond}")
+    L.append("            self.liquidate(symbol)")
+
+
+def _lean_ondata_oscillator(
+    L: list[str],
+    rsi_sigs: list[SignalIR],
+    hvol_sigs: list[SignalIR],
+    atr_sigs: list[SignalIR],
+    momentum_sigs: list[SignalIR],
+    ir: StrategyIR,
+) -> None:
+    """Append oscillator composite on_data body to L (in-place).
+
+    Handles any combination of rsi_<n>, hvol_<n>, atr_<n>, and momentum_<n>
+    signals (no SMA signals).  Entry requires ALL signal conditions to be true
+    (AND logic).  Exit triggers when ANY signal says exit (OR logic).
+
+    Indicators auto-registered with LEAN (RSI, ATR) update automatically.
+    RollingWindow buffers (HVOL closes, momentum closes) are updated manually
+    on every bar before the IsReady guard, matching LEAN's pattern for
+    user-managed windows.
+
+    RSI:   enter when RSI < 30 (oversold); exit when RSI > 70 (overbought).
+    HVOL:  annualised log-return std via RollingWindow; enter < 20%, exit > 30%.
+    ATR:   normalised ATR = ATR/price; enter < 2%, exit > 4% (multiplier 2.0).
+    MOM:   enter when close > close_N_bars_ago; exit when close <= lookback close.
+    """
+    primary = ir.symbols[0]
+    max_pct = ir.max_position_pct
+
+    L.append(f'        symbol = "{primary}"')
+    L.append("        if symbol not in data:")
+    L.append("            return")
+    L.append("")
+
+    # RollingWindow buffers need manual updates on every bar (before IsReady guard).
+    needs_window_update = bool(hvol_sigs or momentum_sigs)
+    if needs_window_update:
+        L.append("        # Update rolling windows on every bar (before readiness guard)")
+        for sig in hvol_sigs:
+            L.append(f"        self._{sig.name}_closes.Add(data[symbol].Close)")
+        for sig in momentum_sigs:
+            L.append(f"        self.{sig.name}_window.Add(data[symbol].Close)")
+        L.append("")
+
+    # Readiness check — all indicators and windows must be warm.
+    ready_parts: list[str] = []
+    for sig in rsi_sigs:
+        ready_parts.append(f"self.{sig.name}.IsReady")
+    for sig in hvol_sigs:
+        ready_parts.append(f"self._{sig.name}_closes.IsReady")
+    for sig in atr_sigs:
+        ready_parts.append(f"self.{sig.name}.IsReady")
+    for sig in momentum_sigs:
+        ready_parts.append(f"self.{sig.name}_window.IsReady")
+
+    if ready_parts:
+        if len(ready_parts) == 1:
+            L.append(f"        if not {ready_parts[0]}:")
+        else:
+            joined = " and ".join(ready_parts)
+            L.append(f"        if not ({joined}):")
+        L.append("            return")
+        L.append("")
+
+    # Per-signal condition computation.
+    entry_conds: list[str] = []
+    exit_conds: list[str] = []
+
+    for sig in rsi_sigs:
+        oversold, overbought = 30, 70
+        L.append(f"        # RSI signal: {sig.name}")
+        L.append(f"        {sig.name}_val = self.{sig.name}.Current.Value")
+        L.append(f"        {sig.name}_entry = {sig.name}_val < {oversold}  # oversold — mean-reversion entry")
+        L.append(f"        {sig.name}_exit  = {sig.name}_val > {overbought}  # overbought — mean-reversion exit")
+        entry_conds.append(f"{sig.name}_entry")
+        exit_conds.append(f"{sig.name}_exit")
+        L.append("")
+
+    for sig in hvol_sigs:
+        n = sig.lookback
+        L.append(f"        # Historical volatility signal: {sig.name} ({n}-bar annualised std)")
+        L.append(f"        {sig.name}_closes = [self._{sig.name}_closes[i] for i in range({n + 1})]")
+        L.append(f"        {sig.name}_rets = [{sig.name}_closes[i] / {sig.name}_closes[i + 1] - 1 for i in range({n})]")
+        L.append(f"        {sig.name}_mean = sum({sig.name}_rets) / {n}")
+        L.append(f"        {sig.name}_var = sum((r - {sig.name}_mean) ** 2 for r in {sig.name}_rets) / {n - 1}")
+        L.append(f"        {sig.name}_val = {sig.name}_var ** 0.5 * 252 ** 0.5  # annualised")
+        L.append(f"        {sig.name}_entry = {sig.name}_val < 0.20  # low-vol regime (< 20% annualised)")
+        L.append(f"        {sig.name}_exit  = {sig.name}_val > 0.30  # high-vol regime (> 30% annualised)")
+        entry_conds.append(f"{sig.name}_entry")
+        exit_conds.append(f"{sig.name}_exit")
+        L.append("")
+
+    for sig in atr_sigs:
+        multiplier = 2.0
+        entry_pct = 0.02
+        exit_pct = multiplier * entry_pct
+        L.append(f"        # ATR signal: {sig.name} (normalised volatility filter)")
+        L.append(f"        {sig.name}_val = self.{sig.name}.Current.Value")
+        L.append(f"        {sig.name}_price = data[symbol].Close")
+        L.append(f"        {sig.name}_pct = {sig.name}_val / {sig.name}_price if {sig.name}_price > 0 else 0.0")
+        L.append(f"        {sig.name}_entry = {sig.name}_pct < {entry_pct}  # ATR < {entry_pct*100:.0f}% of price — low-vol")
+        L.append(f"        {sig.name}_exit  = {sig.name}_pct > {exit_pct}  # ATR > {exit_pct*100:.0f}% of price — high-vol")
+        entry_conds.append(f"{sig.name}_entry")
+        exit_conds.append(f"{sig.name}_exit")
+        L.append("")
+
+    for sig in momentum_sigs:
+        n = sig.lookback
+        L.append(f"        # Momentum signal: {sig.name} ({n}-bar return lookback)")
+        L.append(f"        {sig.name}_current = self.{sig.name}_window[0]")
+        L.append(f"        {sig.name}_lookback = self.{sig.name}_window[{n}]")
+        L.append(f"        {sig.name}_entry = {sig.name}_current > {sig.name}_lookback  # positive return")
+        L.append(f"        {sig.name}_exit  = {sig.name}_current <= {sig.name}_lookback  # non-positive return")
+        entry_conds.append(f"{sig.name}_entry")
+        exit_conds.append(f"{sig.name}_exit")
+        L.append("")
+
+    L.append("        is_invested = self.portfolio[symbol].Invested")
+    L.append("")
+
+    entry_expr = " and ".join(entry_conds) if entry_conds else "True"
+    exit_expr = " or ".join(exit_conds) if exit_conds else "False"
+
+    L.append(f"        if not is_invested and ({entry_expr}):")
+    for cond in ir.entry_conditions:
+        L.append(f"            # {cond}")
+    L.append(f"            self.set_holdings(symbol, {max_pct})")
+    L.append("")
+    L.append(f"        elif is_invested and ({exit_expr}):")
     for cond in ir.exit_conditions:
         L.append(f"            # {cond}")
     L.append("            self.liquidate(symbol)")
@@ -514,13 +717,15 @@ class LeanProjectGenerator(BaseGenerator):
 
     target_name: "lean"
 
-    SMA crossover logic (golden cross / death cross) is generated automatically
-    when signal names match the sma_<number> pattern.  Two SMA signals with
-    different lookbacks produce a full crossover strategy.  All other signal
-    types emit TODO stubs.
+    Supported signal families (produce real trading logic — no TODO stubs):
+      sma_<n>     : SMA crossover (two signals) or price-vs-SMA regime filter (one).
+      return_<n>  : N-bar price return lookback (long when positive return).
+      momentum_<n>: N-bar momentum lookback (long when positive return).
+      rsi_<n>     : RSI mean-reversion (enter oversold <30, exit overbought >70).
+      hvol_<n>    : Historical-volatility regime filter (enter <20% ann., exit >30%).
+      atr_<n>     : ATR normalised filter (enter ATR/price <2%, exit >4%).
 
-    Stop-loss is noted in a placeholder comment only.  Full risk management
-    wiring is the responsibility of the execution engine (Phase 3B).
+    Stop-loss is noted in a placeholder comment only.
     """
 
     @property
@@ -536,6 +741,11 @@ class LeanProjectGenerator(BaseGenerator):
 
         sma_sigs = _detect_sma_signals(ir.signals)
         momentum_sigs = _detect_momentum_signals(ir.signals)
+        rsi_sigs = _detect_rsi_signals(ir.signals)
+        hvol_sigs = _detect_hvol_signals(ir.signals)
+        atr_sigs = _detect_atr_signals(ir.signals)
+        has_oscillator = bool(rsi_sigs or hvol_sigs or atr_sigs)
+
         is_regime = (
             len(sma_sigs) == 1
             and len(ir.symbols) == 1
@@ -543,10 +753,12 @@ class LeanProjectGenerator(BaseGenerator):
         )
         is_momentum = (
             not sma_sigs
+            and not has_oscillator
             and bool(momentum_sigs)
             and len(ir.symbols) == 1
             and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions)
         )
+        is_oscillator = has_oscillator and not sma_sigs and len(ir.symbols) == 1
 
         return GeneratedCode(
             target=self.target_name,
@@ -560,9 +772,13 @@ class LeanProjectGenerator(BaseGenerator):
                 "symbols": ir.symbols,
                 "sma_signal_count": len(sma_sigs),
                 "momentum_signal_count": len(momentum_sigs),
+                "rsi_signal_count": len(rsi_sigs),
+                "hvol_signal_count": len(hvol_sigs),
+                "atr_signal_count": len(atr_sigs),
                 "has_crossover_logic": len(sma_sigs) >= 2,
                 "has_regime_filter_logic": is_regime,
                 "has_momentum_logic": is_momentum,
+                "has_oscillator_logic": is_oscillator,
                 "config_json": config,
             },
         )
@@ -571,18 +787,24 @@ class LeanProjectGenerator(BaseGenerator):
     def _collect_warnings(ir: StrategyIR) -> list[str]:
         sma_sigs = _detect_sma_signals(ir.signals)
         momentum_sigs = _detect_momentum_signals(ir.signals)
+        rsi_sigs = _detect_rsi_signals(ir.signals)
+        hvol_sigs = _detect_hvol_signals(ir.signals)
+        atr_sigs = _detect_atr_signals(ir.signals)
+        has_oscillator = bool(rsi_sigs or hvol_sigs or atr_sigs)
         warns: list[str] = []
 
         if not ir.signals:
             warns.append("No signals defined; on_data will contain only TODO stubs")
         elif not sma_sigs:
             single_sym = len(ir.symbols) == 1
-            is_momentum = (
+            is_pure_momentum = (
                 bool(momentum_sigs)
+                and not has_oscillator
                 and single_sym
                 and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions)
             )
-            if not is_momentum:
+            is_oscillator_path = has_oscillator and single_sym
+            if not is_pure_momentum and not is_oscillator_path:
                 warns.append(
                     "No sma_<n> signals found; crossover logic not generated — "
                     "implement on_data manually"

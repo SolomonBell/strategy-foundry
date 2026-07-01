@@ -69,14 +69,19 @@ class ExecutionCapabilities:
         return cls(
             supported_universe_size=1,
             supported_indicators=[
-                "SMA (Simple Moving Average)",
-                "RollingWindow (for return/momentum lookback — not a LEAN indicator, "
-                "a raw price window)",
+                "SMA (Simple Moving Average) — sma_<n> signals",
+                "RSI (RelativeStrengthIndex, Wilder smoothing) — rsi_<n> signals",
+                "ATR (AverageTrueRange, Wilder smoothing) — atr_<n> signals",
+                "RollingWindow (for return/momentum lookback and HVOL) — "
+                "return_<n>, momentum_<n>, hvol_<n> signals",
             ],
             supported_signal_name_patterns=[
-                "sma_<lookback>  (e.g. sma_50, sma_100, sma_200)",
-                "return_<lookback>  (e.g. return_252)  — N-bar price return lookback",
-                "momentum_<lookback>  (e.g. momentum_252)  — N-bar price momentum lookback",
+                "sma_<lookback>      (e.g. sma_50, sma_200)  — Simple Moving Average",
+                "return_<lookback>   (e.g. return_252)        — N-bar price return lookback",
+                "momentum_<lookback> (e.g. momentum_252)      — N-bar price momentum lookback",
+                "rsi_<lookback>      (e.g. rsi_14)            — Relative Strength Index",
+                "hvol_<lookback>     (e.g. hvol_63)           — Historical Volatility (log-return std)",
+                "atr_<lookback>      (e.g. atr_14)            — Average True Range",
             ],
             supported_strategy_types=[
                 "SMA crossover — long-only golden-cross / death-cross "
@@ -86,6 +91,15 @@ class ExecutionCapabilities:
                 "Return/momentum lookback — long-only, enter when current close > "
                 "close N bars ago, exit when current close ≤ close N bars ago "
                 "(requires one return_<n> or momentum_<n> signal with integer lookback)",
+                "RSI mean-reversion — enter when RSI < 30 (oversold), exit when RSI > 70 "
+                "(overbought) (requires one or more rsi_<n> signals)",
+                "Historical-volatility regime filter — enter when annualised vol < 20%, "
+                "exit when > 30% (requires one or more hvol_<n> signals)",
+                "ATR normalised filter — enter when ATR/price < 2%, exit when > 4% "
+                "(requires one or more atr_<n> signals, default multiplier 2.0)",
+                "Oscillator composite — any combination of rsi_<n>, hvol_<n>, atr_<n>, "
+                "momentum_<n> signals (no SMA); AND entry (all signals agree), OR exit "
+                "(any signal triggers exit)",
             ],
             supported_position_sizing=[
                 "Fixed fraction: set max_position_pct to a constant value in (0, 1]",
@@ -98,13 +112,14 @@ class ExecutionCapabilities:
             ],
             unsupported_features=[
                 "Cross-sectional ranking (relative momentum across symbols)",
-                "Non-integer-suffix return/momentum signals "
-                "(e.g. momentum_12m, return_12m — must use integer lookback, "
-                "e.g. momentum_252 or return_252)",
+                "Non-integer-suffix signals "
+                "(e.g. momentum_12m, rsi_fast — must use integer lookback, "
+                "e.g. momentum_252, rsi_14)",
                 "Boolean composite signals (price_above_sma200, etc.)",
-                "Volatility-adjusted or ATR-based position sizing",
-                "RSI, MACD, Bollinger Bands, EMA, ATR, ADX",
+                "Volatility-adjusted position sizing (ATR-sized positions)",
+                "MACD, Bollinger Bands, EMA, ADX, Stochastic",
                 "Multi-asset portfolio logic (correlation, relative momentum)",
+                "SMA signals mixed with rsi/hvol/atr/momentum signals in one spec",
                 "Short selling",
                 "Options, futures, crypto",
                 "Stop-loss enforcement (appears as comment only)",
@@ -112,23 +127,28 @@ class ExecutionCapabilities:
                 "Scheduled rebalancing (monthly, weekly, quarterly)",
             ],
             notes=[
-                "Signal names MUST match sma_<integer>, return_<integer>, or "
-                "momentum_<integer> exactly (e.g. sma_200, return_252, momentum_252). "
-                "Any other name — including non-integer suffixes like momentum_12m — "
-                "produces a TODO stub; no trades will execute.",
+                "Signal names MUST use integer lookbacks (e.g. rsi_14, hvol_63, sma_200). "
+                "Non-integer suffixes (e.g. rsi_fast, momentum_12m) produce TODO stubs; "
+                "no trades will execute.",
                 "For SMA crossover: at least two SMA signals with different "
                 "lookbacks are required (e.g. sma_50 and sma_200).",
                 "For price-vs-SMA regime filter: one SMA signal is sufficient. "
                 "entry_rules MUST mention 'price above SMA' (or 'close above SMA') "
                 "and exit_rules MUST mention 'price below SMA' (or 'close below SMA').",
-                "For return/momentum lookback: exactly one return_<n> or "
+                "For pure return/momentum lookback: exactly one return_<n> or "
                 "momentum_<n> signal is required. entry_rules MUST contain a "
                 "positive-return keyword (positive, above, exceeds, greater). "
                 "exit_rules MUST contain a non-positive-return keyword "
                 "(negative, below, non-positive, zero, equal).",
+                "For oscillator composite strategies: any mix of rsi_<n>, hvol_<n>, "
+                "atr_<n>, and momentum_<n> signals (no SMA) is supported. Rule-prose "
+                "checks are NOT required — signal names alone determine the strategy.",
+                "RSI default thresholds: oversold=30 (entry), overbought=70 (exit).",
+                "HVOL default thresholds: enter when annualised vol < 20%, exit when > 30%.",
+                "ATR default: enter when ATR/price < 2%, exit when ATR/price > 4% "
+                "(normalised; multiplier=2.0).",
                 "entry_rules and exit_rules text becomes comments in generated code. "
-                "The actual trading logic is driven by signal names and "
-                "price comparisons — not by free-form prose.",
+                "The actual trading logic is driven by signal names — not by free-form prose.",
                 "stop_loss_pct is stored in the spec and IR but not enforced at "
                 "runtime in generated LEAN code.",
             ],
@@ -239,13 +259,13 @@ class ExecutionCapabilities:
                 lines.append(f"- {note}")
             lines.append("")
 
-        lines.append("### One strategy family per spec — REQUIRED")
+        lines.append("### One strategy family per spec — signal family rules REQUIRED")
         lines.append("")
         lines.append(
-            "Each StrategySpec MUST use signals from exactly one family. "
-            "Do NOT mix SMA signals with return/momentum signals. "
-            "Mixing families causes the executability pre-flight to reject the spec "
-            "and the backtest will not run."
+            "Do NOT mix SMA signals with oscillator (rsi/hvol/atr) or momentum signals. "
+            "Oscillator signals (rsi_<n>, hvol_<n>, atr_<n>) MAY be combined with "
+            "momentum_<n> signals.  Mixing SMA with any other family causes the "
+            "executability pre-flight to reject the spec and the backtest will not run."
         )
         lines.append("")
         lines.append("**Valid examples:**")
@@ -265,10 +285,22 @@ class ExecutionCapabilities:
         lines.append('  entry_rules: "Enter long when the 252-day return is positive."')
         lines.append('  exit_rules:  "Exit when the 252-day return is non-positive."')
         lines.append("")
+        lines.append("RSI mean-reversion (one rsi_<n> signal):")
+        lines.append('  signals: [{"name": "rsi_14", ...}]')
+        lines.append('  entry_rules: "Enter when RSI crosses below 30 (oversold)."')
+        lines.append('  exit_rules:  "Exit when RSI rises above 70 (overbought)."')
+        lines.append("")
+        lines.append("Oscillator composite (rsi + hvol + momentum — no SMA):")
+        lines.append('  signals: [{"name": "rsi_14", ...}, {"name": "hvol_63", ...}, {"name": "momentum_252", ...}]')
+        lines.append('  entry_rules: "Enter when composite score agrees on long."')
+        lines.append('  exit_rules:  "Exit when any signal says exit."')
+        lines.append("")
         lines.append("**INVALID — do not generate:**")
         lines.append("")
         lines.append('  signals: [{"name": "momentum_252", ...}, {"name": "sma_200", ...}]')
-        lines.append("  — REJECTED: mixed SMA and return/momentum families in one spec.")
+        lines.append("  — REJECTED: mixed SMA and momentum families.")
+        lines.append('  signals: [{"name": "rsi_14", ...}, {"name": "sma_200", ...}]')
+        lines.append("  — REJECTED: mixed SMA and oscillator families.")
         lines.append("")
 
         return "\n".join(lines)
