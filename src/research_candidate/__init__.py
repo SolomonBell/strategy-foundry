@@ -9,6 +9,8 @@ v1 exports:
     research_candidate_to_json              Deterministic JSON serialization helper.
     ResearchCandidateToQuantDSLAdapter      Bridge to QuantStrategyDSL (Phase 13B).
     ResearchCandidateToStrategySpecAdapter  Full pipeline bridge to StrategySpec (Phase 13C).
+    ResearchCandidateRepairResult           Outcome of a repair pass (Phase 20D).
+    ResearchCandidateRepairService          Deterministic constraint repair (Phase 20D).
 """
 
 from src.research_candidate.adapter import (
@@ -23,10 +25,16 @@ from src.research_candidate.model import (
     ResearchHypothesis,
     research_candidate_to_json,
 )
+from src.research_candidate.repair import (
+    ResearchCandidateRepairResult,
+    ResearchCandidateRepairService,
+)
 
 __all__ = [
     "CandidateStatus",
     "ResearchCandidate",
+    "ResearchCandidateRepairResult",
+    "ResearchCandidateRepairService",
     "ResearchCandidateToQuantDSLAdapter",
     "ResearchCandidateToStrategySpecAdapter",
     "ResearchCandidateValidationResult",

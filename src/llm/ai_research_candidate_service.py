@@ -6,6 +6,8 @@ validation and full pipeline conversion to StrategySpec:
     StrategyGenerationInput
         ↓  LLMTaskService.generate_research_candidate()
     ResearchCandidate  (raw LLM candidate)
+        ↓  ResearchCandidateRepairService.repair()
+    ResearchCandidate  (constraints repaired)
         ↓  ResearchCandidateValidator.validate()
     [valid]
         ↓  ResearchCandidateToStrategySpecAdapter.to_strategy_spec()
@@ -31,6 +33,7 @@ from src.llm.contracts import StrategyGenerationInput
 from src.llm.task_service import LLMTaskService
 from src.research_candidate.adapter import ResearchCandidateToStrategySpecAdapter
 from src.research_candidate.model import ResearchCandidate, ResearchCandidateValidator
+from src.research_candidate.repair import ResearchCandidateRepairService
 
 
 # ---------------------------------------------------------------------------
@@ -128,6 +131,7 @@ class AIResearchCandidateGenerationService:
         task_service: LLMTaskService,
         adapter: ResearchCandidateToStrategySpecAdapter | None = None,
         validator: ResearchCandidateValidator | None = None,
+        repair_service: ResearchCandidateRepairService | None = None,
     ) -> None:
         self._task_service = task_service
         self._adapter = (
@@ -137,6 +141,11 @@ class AIResearchCandidateGenerationService:
         )
         self._validator = (
             validator if validator is not None else ResearchCandidateValidator()
+        )
+        self._repair_service = (
+            repair_service
+            if repair_service is not None
+            else ResearchCandidateRepairService()
         )
 
     def generate_research_candidate(
@@ -166,17 +175,23 @@ class AIResearchCandidateGenerationService:
                 warnings=[],
             )
 
-        # Step 2 — validate candidate structure across all layers
+        # Step 2 — deterministic repair before validation
+        repair_result = self._repair_service.repair(candidate)
+        candidate = repair_result.candidate
+        repair_warnings: list[str] = list(repair_result.warnings)
+
+        # Step 3 — validate candidate structure across all layers
         validation = self._validator.validate(candidate)
+        all_warnings = repair_warnings + list(validation.warnings)
         if not validation.valid:
             return AIResearchCandidateGenerationResult(
                 candidate=candidate,
                 strategy_spec=None,
                 errors=list(validation.errors),
-                warnings=list(validation.warnings),
+                warnings=all_warnings,
             )
 
-        # Step 3 — convert to StrategySpec via the full adapter pipeline
+        # Step 4 — convert to StrategySpec via the full adapter pipeline
         try:
             spec: StrategySpec = self._adapter.to_strategy_spec(candidate)
         except ValueError as exc:
@@ -184,12 +199,12 @@ class AIResearchCandidateGenerationService:
                 candidate=candidate,
                 strategy_spec=None,
                 errors=[str(exc)],
-                warnings=list(validation.warnings),
+                warnings=all_warnings,
             )
 
         return AIResearchCandidateGenerationResult(
             candidate=candidate,
             strategy_spec=spec,
             errors=[],
-            warnings=list(validation.warnings),
+            warnings=all_warnings,
         )
