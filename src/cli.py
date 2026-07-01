@@ -931,6 +931,16 @@ def build_parser() -> argparse.ArgumentParser:
             "(requires lean CLI + Docker). Default: simulated"
         ),
     )
+    research_campaign_p.add_argument(
+        "--workspace-dir",
+        default="lean-workspace",
+        metavar="DIR",
+        dest="workspace_dir",
+        help=(
+            "LEAN workspace directory containing lean.json "
+            "(only used when --backtest-mode real). Default: lean-workspace"
+        ),
+    )
 
     # help (explicit subcommand — same as --help but friendlier)
     subparsers.add_parser("help", help="Show this help message and exit")
@@ -3120,6 +3130,7 @@ def cmd_research_campaign(args: argparse.Namespace) -> int:
     print()
     print(f"Campaign ID:     {campaign_result.campaign_id}")
     print(f"Provider:        {args.provider}")
+    print(f"Backtest Mode:   {args.backtest_mode}")
     print(
         f"Iterations:      {campaign_result.total_iterations} total  /  "
         f"{campaign_result.completed_iterations} completed  /  "
