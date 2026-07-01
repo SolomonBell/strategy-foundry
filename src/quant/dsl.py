@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from src.core.models import SignalCondition
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -88,6 +90,7 @@ class QuantFactor:
     lookback: int
     weight: float
     direction: str
+    condition: SignalCondition | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dict."""
@@ -97,17 +100,20 @@ class QuantFactor:
             "lookback": self.lookback,
             "weight": self.weight,
             "direction": self.direction,
+            "condition": self.condition.to_dict() if self.condition is not None else None,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> QuantFactor:
         """Reconstruct a QuantFactor from its serialized dict."""
+        cond_data = data.get("condition")
         return cls(
             name=str(data["name"]),
             factor_type=QuantFactorType(data["factor_type"]),
             lookback=int(data["lookback"]),
             weight=float(data["weight"]),
             direction=str(data["direction"]),
+            condition=SignalCondition.from_dict(cond_data) if cond_data is not None else None,
         )
 
 

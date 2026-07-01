@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, ClassVar, Optional
 
 from .enums import (
     ConfidenceLevel,
@@ -56,6 +56,56 @@ def _to_serializable(obj: Any) -> Any:
 
 
 @dataclass
+class SignalCondition:
+    """Structured comparison condition on a signal's computed value.
+
+    Represents: signal_value <operator> <threshold | sma(signal, sma_lookback)>
+
+    Exactly one of threshold or sma_lookback must be provided.
+
+    Examples::
+        SignalCondition(operator="<", threshold=30.0)    # rsi_14 < 30
+        SignalCondition(operator=">", threshold=70.0)    # rsi_14 > 70
+        SignalCondition(operator="<", sma_lookback=120)  # hvol_20 < sma(hvol_20, 120)
+        SignalCondition(operator="<", threshold=0.02)    # atr_20 < 2%
+        SignalCondition(operator=">", threshold=0.0)     # momentum_60 > 0
+    """
+
+    _VALID_OPERATORS: ClassVar[frozenset[str]] = frozenset({"<", ">"})
+
+    operator: str
+    threshold: float | None = None
+    sma_lookback: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.operator not in self._VALID_OPERATORS:
+            raise ValueError(
+                f"SignalCondition.operator must be '<' or '>', got {self.operator!r}"
+            )
+        has_threshold = self.threshold is not None
+        has_sma = self.sma_lookback is not None
+        if has_threshold == has_sma:
+            raise ValueError(
+                "SignalCondition requires exactly one of 'threshold' or 'sma_lookback'"
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "operator": self.operator,
+            "threshold": self.threshold,
+            "sma_lookback": self.sma_lookback,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SignalCondition:
+        return cls(
+            operator=str(data["operator"]),
+            threshold=float(data["threshold"]) if data.get("threshold") is not None else None,
+            sma_lookback=int(data["sma_lookback"]) if data.get("sma_lookback") is not None else None,
+        )
+
+
+@dataclass
 class SignalDefinition:
     """A single quantitative signal used by a strategy.
 
@@ -66,6 +116,7 @@ class SignalDefinition:
     name: str
     description: str
     lookback: int  # bars
+    condition: SignalCondition | None = None
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -74,7 +125,13 @@ class SignalDefinition:
             raise ValueError("SignalDefinition.lookback must be at least 1 bar")
 
     def to_dict(self) -> dict[str, Any]:
-        return _to_serializable(dataclasses.asdict(self))
+        d: dict[str, Any] = {
+            "name": self.name,
+            "description": self.description,
+            "lookback": self.lookback,
+            "condition": self.condition.to_dict() if self.condition is not None else None,
+        }
+        return d
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +296,11 @@ class StrategySpec:
                 name=s["name"],
                 description=s["description"],
                 lookback=s["lookback"],
+                condition=(
+                    SignalCondition.from_dict(s["condition"])
+                    if s.get("condition") is not None
+                    else None
+                ),
             )
             for s in data.get("signals", [])
         ]

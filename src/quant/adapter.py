@@ -165,6 +165,7 @@ class QuantDSLToStrategySpecAdapter:
                 name=sig_name,
                 description=factor.name,
                 lookback=factor.lookback,
+                condition=factor.condition,
             )]
         else:
             # Multi-factor: one SignalDefinition per factor; compose rules.
@@ -173,6 +174,7 @@ class QuantDSLToStrategySpecAdapter:
                     name=_signal_name(f.factor_type, f.lookback),
                     description=f.name,
                     lookback=f.lookback,
+                    condition=f.condition,
                 )
                 for f in dsl.factors
             ]

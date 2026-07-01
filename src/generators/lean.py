@@ -305,6 +305,13 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
                 f"        self._{sig.name}_closes = "
                 f"RollingWindow[float]({sig.lookback + 1})"
             )
+            cond = sig.condition or {}
+            sma_lb = cond.get("sma_lookback")
+            if sma_lb is not None:
+                L.append(
+                    f"        self._{sig.name}_sma_values = "
+                    f"RollingWindow[float]({sma_lb + 1})"
+                )
         if atr_sigs:
             L.append("        # ATR indicators (normalised volatility filter)")
         for sig in atr_sigs:
@@ -541,7 +548,9 @@ def _lean_ondata_oscillator(
     exit_conds: list[str] = []
 
     for sig in rsi_sigs:
-        oversold, overbought = 30, 70
+        cond = sig.condition or {}
+        oversold = float(cond.get("threshold", 30)) if cond.get("operator") == "<" else 30
+        overbought = 70
         L.append(f"        # RSI signal: {sig.name}")
         L.append(f"        {sig.name}_val = self.{sig.name}.Current.Value")
         L.append(f"        {sig.name}_entry = {sig.name}_val < {oversold}  # oversold — mean-reversion entry")
@@ -552,28 +561,44 @@ def _lean_ondata_oscillator(
 
     for sig in hvol_sigs:
         n = sig.lookback
+        cond = sig.condition or {}
         L.append(f"        # Historical volatility signal: {sig.name} ({n}-bar annualised std)")
         L.append(f"        {sig.name}_closes = [self._{sig.name}_closes[i] for i in range({n + 1})]")
         L.append(f"        {sig.name}_rets = [{sig.name}_closes[i] / {sig.name}_closes[i + 1] - 1 for i in range({n})]")
         L.append(f"        {sig.name}_mean = sum({sig.name}_rets) / {n}")
         L.append(f"        {sig.name}_var = sum((r - {sig.name}_mean) ** 2 for r in {sig.name}_rets) / {n - 1}")
         L.append(f"        {sig.name}_val = {sig.name}_var ** 0.5 * 252 ** 0.5  # annualised")
-        L.append(f"        {sig.name}_entry = {sig.name}_val < 0.20  # low-vol regime (< 20% annualised)")
-        L.append(f"        {sig.name}_exit  = {sig.name}_val > 0.30  # high-vol regime (> 30% annualised)")
+        sma_lb = cond.get("sma_lookback")
+        if sma_lb is not None:
+            L.append(f"        self._{sig.name}_sma_values.Add({sig.name}_val)")
+            L.append(f"        if not self._{sig.name}_sma_values.IsReady:")
+            L.append("            return")
+            L.append(f"        {sig.name}_sma = sum(self._{sig.name}_sma_values[i] for i in range({sma_lb})) / {sma_lb}")
+            L.append(f"        {sig.name}_entry = {sig.name}_val < {sig.name}_sma  # below SMA — low-vol regime")
+            L.append(f"        {sig.name}_exit  = {sig.name}_val > {sig.name}_sma  # above SMA — high-vol regime")
+        elif cond.get("threshold") is not None and cond.get("operator") == "<":
+            entry_thr = float(cond["threshold"])
+            exit_thr = round(entry_thr * 1.5, 4)
+            L.append(f"        {sig.name}_entry = {sig.name}_val < {entry_thr}  # custom low-vol threshold")
+            L.append(f"        {sig.name}_exit  = {sig.name}_val > {exit_thr}  # custom high-vol threshold")
+        else:
+            L.append(f"        {sig.name}_entry = {sig.name}_val < 0.20  # low-vol regime (< 20% annualised)")
+            L.append(f"        {sig.name}_exit  = {sig.name}_val > 0.30  # high-vol regime (> 30% annualised)")
         entry_conds.append(f"{sig.name}_entry")
         exit_conds.append(f"{sig.name}_exit")
         L.append("")
 
     for sig in atr_sigs:
+        cond = sig.condition or {}
         multiplier = 2.0
-        entry_pct = 0.02
-        exit_pct = multiplier * entry_pct
+        entry_pct = float(cond.get("threshold", 0.02)) if cond.get("operator") == "<" else 0.02
+        exit_pct = round(multiplier * entry_pct, 6)
         L.append(f"        # ATR signal: {sig.name} (normalised volatility filter)")
         L.append(f"        {sig.name}_val = self.{sig.name}.Current.Value")
         L.append(f"        {sig.name}_price = data[symbol].Close")
         L.append(f"        {sig.name}_pct = {sig.name}_val / {sig.name}_price if {sig.name}_price > 0 else 0.0")
-        L.append(f"        {sig.name}_entry = {sig.name}_pct < {entry_pct}  # ATR < {entry_pct*100:.0f}% of price — low-vol")
-        L.append(f"        {sig.name}_exit  = {sig.name}_pct > {exit_pct}  # ATR > {exit_pct*100:.0f}% of price — high-vol")
+        L.append(f"        {sig.name}_entry = {sig.name}_pct < {entry_pct}  # ATR < {entry_pct*100:.3g}% of price — low-vol")
+        L.append(f"        {sig.name}_exit  = {sig.name}_pct > {exit_pct}  # ATR > {exit_pct*100:.3g}% of price — high-vol")
         entry_conds.append(f"{sig.name}_entry")
         exit_conds.append(f"{sig.name}_exit")
         L.append("")

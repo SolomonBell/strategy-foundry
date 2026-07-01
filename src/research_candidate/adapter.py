@@ -27,7 +27,7 @@ Classes:
 from __future__ import annotations
 
 from src.alpha.model import AlphaFactorType
-from src.core.models import StrategySpec
+from src.core.models import SignalCondition, StrategySpec
 from src.execution.model import ExecutionFrequency
 from src.quant.adapter import QuantDSLToStrategySpecAdapter
 from src.quant.dsl import QuantFactor, QuantFactorType, QuantStrategyDSL
@@ -106,12 +106,19 @@ class ResearchCandidateToQuantDSLAdapter:
             if af.factor_type in _UNSUPPORTED_ALPHA_TYPES:
                 unsupported_types.append(af.factor_type.value)
             else:
+                cond_data = af.parameters.get("condition")
+                condition = (
+                    SignalCondition.from_dict(cond_data)
+                    if cond_data is not None
+                    else None
+                )
                 quant_factors.append(QuantFactor(
                     name=af.name,
                     factor_type=_ALPHA_TO_QUANT_TYPE[af.factor_type],
                     lookback=af.lookback,
                     weight=af.weight,
                     direction=af.direction,
+                    condition=condition,
                 ))
 
         if not quant_factors:

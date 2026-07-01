@@ -44,9 +44,15 @@ class SignalIR:
     name: str
     lookback: int
     description: str
+    condition: dict | None = None  # serialized SignalCondition, if any
 
     def to_dict(self) -> dict:
-        return dataclasses.asdict(self)
+        return {
+            "name": self.name,
+            "lookback": self.lookback,
+            "description": self.description,
+            "condition": self.condition,
+        }
 
     @classmethod
     def from_dict(cls, data: dict) -> SignalIR:
@@ -54,6 +60,7 @@ class SignalIR:
             name=data["name"],
             lookback=data["lookback"],
             description=data["description"],
+            condition=data.get("condition"),
         )
 
 

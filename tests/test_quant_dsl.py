@@ -175,7 +175,7 @@ def test_quant_factor_to_dict_direction():
 
 def test_quant_factor_to_dict_all_keys_present():
     keys = set(_factor().to_dict().keys())
-    assert keys == {"name", "factor_type", "lookback", "weight", "direction"}
+    assert keys == {"name", "factor_type", "lookback", "weight", "direction", "condition"}
 
 
 # ---------------------------------------------------------------------------

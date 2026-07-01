@@ -239,6 +239,15 @@ class StrategyExecutabilityValidator:
                     )
                     unsupported.append(f"Unsupported signal: {sig.name}")
 
+                if hasattr(sig, "condition") and sig.condition is not None:
+                    cond = sig.condition
+                    rhs = (
+                        f"sma({sig.name}, {cond.sma_lookback})"
+                        if cond.sma_lookback is not None
+                        else str(cond.threshold)
+                    )
+                    supported.append(f"Signal condition: {sig.name} {cond.operator} {rhs}")
+
             has_oscillator = bool(oscillator_signals)
 
             if sma_signals and (momentum_signals or has_oscillator):
