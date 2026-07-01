@@ -158,6 +158,7 @@ class PortfolioModel:
     weighting_method: PortfolioWeightingMethod
     constraints: PortfolioConstraints
     rebalance_frequency: str
+    universe: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -168,6 +169,7 @@ class PortfolioModel:
             "weighting_method": self.weighting_method.value,
             "constraints": self.constraints.to_dict(),
             "rebalance_frequency": self.rebalance_frequency,
+            "universe": list(self.universe),
         }
 
     @classmethod
@@ -180,6 +182,7 @@ class PortfolioModel:
             weighting_method=PortfolioWeightingMethod(data["weighting_method"]),
             constraints=PortfolioConstraints.from_dict(data["constraints"]),
             rebalance_frequency=str(data["rebalance_frequency"]),
+            universe=list(data.get("universe", [])),
         )
 
 

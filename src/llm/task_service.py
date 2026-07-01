@@ -20,7 +20,6 @@ import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from src.quant.dsl import QuantStrategyDSL
     from src.research_candidate.model import ResearchCandidate
 
 from src.llm.contracts import (
@@ -109,28 +108,6 @@ class LLMTaskService:
         return self._parse_contract(
             StrategyGenerationOutput, data, "strategy_generation"
         )
-
-    def generate_quant_dsl(
-        self, inp: StrategyGenerationInput
-    ) -> "QuantStrategyDSL":
-        """Generate a QuantStrategyDSL from *inp*.
-
-        Args:
-            inp: Structured context containing the hypothesis and universe.
-
-        Returns:
-            A QuantStrategyDSL parsed from the provider response.
-
-        Raises:
-            ValueError: If the response contains invalid JSON, is missing
-                        required fields, or contains unrecognised factor types.
-        """
-        from src.quant.dsl import QuantStrategyDSL
-
-        request = self._builder.build_quant_dsl_generation_request(inp)
-        response = self._provider.complete(request)
-        data = self._parse_json(response.content, "quant_dsl_generation")
-        return self._parse_contract(QuantStrategyDSL, data, "quant_dsl_generation")
 
     def generate_research_candidate(
         self, inp: StrategyGenerationInput

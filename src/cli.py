@@ -532,6 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
     ai_exp_p = subparsers.add_parser(
         "run-ai-experiment",
         help=(
+            "[DEPRECATED] Use 'research-demo' instead. "
             "Generate a strategy from a ResearchCorpus using AI, then run a full "
             "deterministic experiment: backtest → score → analyze → plan → mutate."
         ),
@@ -616,6 +617,7 @@ def build_parser() -> argparse.ArgumentParser:
     ai_batch_p = subparsers.add_parser(
         "run-ai-batch",
         help=(
+            "[DEPRECATED] Use 'research-campaign' instead. "
             "Generate and evaluate N AI strategies from a ResearchCorpus, then report "
             "the best result by score."
         ),
@@ -2494,7 +2496,8 @@ def _build_research_pipeline_runner(args: argparse.Namespace):
         hypothesis_service=hypothesis_service,
         research_candidate_service=candidate_service,
     )
-    store = ResearchPipelineStore(root_dir=args.store_dir)
+    store_dir = getattr(args, "store_dir", "data/research_pipeline_runs")
+    store = ResearchPipelineStore(root_dir=store_dir)
     return ResearchPipelineRunner(service=pipeline_service, store=store)
 
 
@@ -2573,47 +2576,22 @@ def _corpus_to_text(corpus) -> str:
 def _build_research_execution_service(args: argparse.Namespace):
     """Build ResearchExecutionService from CLI args.  Monkeypatchable for testing."""
     from src.analysis.analysis_agent import AnalysisAgent
-    from src.llm.ai_hypothesis_service import AIHypothesisService
-    from src.llm.ai_research_candidate_service import AIResearchCandidateGenerationService
-    from src.llm.task_service import LLMTaskService
-    from src.research_pipeline import (
-        ResearchExecutionService,
-        ResearchPipelineRunner,
-        ResearchPipelineService,
-        ResearchPipelineStore,
-    )
-    from src.scoring.score_engine import ScoringEngine
+    from src.orchestration.improvement_cycle import DefaultScoreProvider
+    from src.research_pipeline import ResearchExecutionService
 
-    store_dir = getattr(args, "store_dir", "data/research_pipeline_runs")
     benchmark_symbol = getattr(args, "benchmark_symbol", None)
     benchmark_return = getattr(args, "benchmark_return", None)
 
-    provider = _build_llm_provider(args)
-    task_service = LLMTaskService(provider=provider)
-    pipeline_service = ResearchPipelineService(
-        hypothesis_service=AIHypothesisService(task_service=task_service),
-        research_candidate_service=AIResearchCandidateGenerationService(
-            task_service=task_service
-        ),
-    )
-    pipeline_runner = ResearchPipelineRunner(
-        service=pipeline_service,
-        store=ResearchPipelineStore(root_dir=store_dir),
-    )
+    pipeline_runner = _build_research_pipeline_runner(args)
     backtest_runner = _build_ai_backtest_runner(args.backtest_mode, args)
-
-    class _ScoringAdapter:
-        def score(self, backtest_result, **_kwargs):
-            return ScoringEngine().score(
-                backtest_result,
-                benchmark_symbol=benchmark_symbol,
-                benchmark_return_pct=benchmark_return,
-            )
 
     return ResearchExecutionService(
         pipeline_runner=pipeline_runner,
         backtest_runner=backtest_runner,
-        score_provider=_ScoringAdapter(),
+        score_provider=DefaultScoreProvider(
+            benchmark_symbol=benchmark_symbol,
+            benchmark_return_pct=benchmark_return,
+        ),
         analysis_provider=AnalysisAgent(),
     )
 
@@ -2625,6 +2603,10 @@ def _build_research_execution_service(args: argparse.Namespace):
 
 def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
     """Generate a strategy from a ResearchCorpus and run a deterministic experiment."""
+    print(
+        "WARNING: run-ai-experiment is DEPRECATED. Use 'research-demo' instead.",
+        file=sys.stderr,
+    )
     from src.llm.contracts import StrategyGenerationInput
     from src.research.document import ResearchCorpus
 
@@ -2714,6 +2696,10 @@ def cmd_run_ai_experiment(args: argparse.Namespace) -> int:
 
 def cmd_run_ai_batch(args: argparse.Namespace) -> int:
     """Generate and evaluate N AI strategies from a ResearchCorpus, rank by score."""
+    print(
+        "WARNING: run-ai-batch is DEPRECATED. Use 'research-campaign' instead.",
+        file=sys.stderr,
+    )
     from src.llm.contracts import StrategyGenerationInput
     from src.research.document import ResearchCorpus
     from src.research_pipeline import ResearchExecutionBatchRunner
@@ -2788,7 +2774,11 @@ def cmd_run_ai_batch(args: argparse.Namespace) -> int:
 
 
 def cmd_inspect_ai_batch(args: argparse.Namespace) -> int:
-    """Load an AIBatchRunResult JSON and print a diversity inspection report."""
+    """Load a batch result JSON and print an inspection report.
+
+    Accepts both v1 (AIBatchRunResult) and v2 (ResearchExecutionBatchResult)
+    formats.  v1 produces the full diversity report; v2 prints a concise summary.
+    """
     from src.llm.ai_batch_runner import AIBatchRunResult
     from src.llm.batch_inspector import DiversityLevel, inspect_batch
 
@@ -2799,10 +2789,33 @@ def cmd_inspect_ai_batch(args: argparse.Namespace) -> int:
 
     try:
         raw = json.loads(path.read_text())
-        result = AIBatchRunResult.from_dict(raw)
     except json.JSONDecodeError as exc:
         print(f"Error: Invalid JSON in batch result file — {exc}", file=sys.stderr)
         return 1
+
+    # Detect v2 format by the presence of the result_type marker.
+    if raw.get("result_type") == "ResearchExecutionBatchResult":
+        from src.research_pipeline.research_execution_batch import ResearchExecutionBatchResult
+
+        try:
+            v2 = ResearchExecutionBatchResult.from_dict(raw)
+        except (KeyError, ValueError) as exc:
+            print(f"Error: Failed to parse v2 batch result — {exc}", file=sys.stderr)
+            return 1
+
+        print("Research Execution Batch Inspection (v2)")
+        print("=" * 50)
+        print(f"Total runs:   {v2.valid_count + v2.invalid_count}")
+        print(f"Valid:        {v2.valid_count}")
+        print(f"Invalid:      {v2.invalid_count}")
+        if v2.best_item is not None and v2.best_item.score is not None:
+            print(f"Best Score:   {v2.best_item.score:.1f} / 100")
+        else:
+            print("Best Score:   N/A")
+        return 0
+
+    try:
+        result = AIBatchRunResult.from_dict(raw)
     except (KeyError, ValueError) as exc:
         print(f"Error: Failed to parse batch result — {exc}", file=sys.stderr)
         return 1

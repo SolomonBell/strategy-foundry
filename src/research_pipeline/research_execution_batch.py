@@ -63,6 +63,20 @@ class ResearchExecutionBatchItem:
             "warnings": list(self.warnings),
         }
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ResearchExecutionBatchItem":
+        result_data = data.get("result")
+        result = ResearchExecutionResult.from_dict(result_data) if result_data is not None else None
+        return cls(
+            index=int(data["index"]),
+            result=result,
+            valid=bool(data["valid"]),
+            score=float(data["score"]) if data.get("score") is not None else None,
+            strategy_id=str(data["strategy_id"]) if data.get("strategy_id") is not None else None,
+            errors=list(data.get("errors", [])),
+            warnings=list(data.get("warnings", [])),
+        )
+
 
 @dataclass
 class ResearchExecutionBatchResult:
@@ -84,6 +98,7 @@ class ResearchExecutionBatchResult:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "result_type": "ResearchExecutionBatchResult",
             "items": [item.to_dict() for item in self.items],
             "valid_count": self.valid_count,
             "invalid_count": self.invalid_count,
@@ -92,6 +107,19 @@ class ResearchExecutionBatchResult:
             ),
             "warnings": list(self.warnings),
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ResearchExecutionBatchResult":
+        items = [ResearchExecutionBatchItem.from_dict(d) for d in data.get("items", [])]
+        best_data = data.get("best_item")
+        best_item = ResearchExecutionBatchItem.from_dict(best_data) if best_data is not None else None
+        return cls(
+            items=items,
+            valid_count=int(data["valid_count"]),
+            invalid_count=int(data["invalid_count"]),
+            best_item=best_item,
+            warnings=list(data.get("warnings", [])),
+        )
 
 
 class ResearchExecutionBatchRunner:

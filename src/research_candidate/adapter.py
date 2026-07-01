@@ -12,7 +12,7 @@ Phase 13B constraints:
   - Exactly one alpha factor.
   - Supported factor types: MOMENTUM, RETURN_LOOKBACK, SMA_DISTANCE.
   - ExecutionFrequency.DAILY only (QuantStrategyDSL v1 = "daily" rebalance).
-  - Universe defaults to ["SPY"] — PortfolioModel v1 has no universe field.
+  - Universe sourced from PortfolioModel.universe; falls back to ["SPY"] when empty.
   - Benchmark fixed to "SPY".
 
 Phase 13C:
@@ -135,13 +135,10 @@ class ResearchCandidateToQuantDSLAdapter:
         rebalance_frequency = _EXEC_FREQ_TO_REBALANCE[freq]
 
         # Step 4 — build QuantStrategyDSL.
-        # TODO: universe should be promoted to ResearchCandidate or PortfolioModel
-        #       in a future phase.  PortfolioModel v1 has no universe field, so
-        #       we default to ["SPY"] here.
         return QuantStrategyDSL(
             name=candidate.name,
             description=candidate.description,
-            universe=["SPY"],
+            universe=candidate.portfolio_model.universe or ["SPY"],
             factors=quant_factors,
             entry_threshold=alpha.entry_threshold,
             exit_threshold=alpha.exit_threshold,

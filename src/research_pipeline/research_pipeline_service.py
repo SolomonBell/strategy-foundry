@@ -202,6 +202,12 @@ class ResearchPipelineService:
 
         warnings = list(hypothesis_result.warnings) + list(candidate_result.warnings)
 
+        # Propagate input universe into the generated candidate's portfolio model.
+        # The LLM does not know the CLI universe, so we stamp it here before
+        # re-converting to StrategySpec so both the candidate and spec are consistent.
+        if candidate_result.candidate is not None and input.universe:
+            candidate_result.candidate.portfolio_model.universe = list(input.universe)
+
         if not candidate_result.valid:
             return ResearchPipelineResult(
                 hypothesis=hypothesis_result.hypothesis_output,
@@ -211,10 +217,26 @@ class ResearchPipelineService:
                 warnings=warnings,
             )
 
+        # Re-convert the candidate to StrategySpec now that universe is stamped.
+        from src.research_candidate.adapter import ResearchCandidateToStrategySpecAdapter
+
+        try:
+            updated_spec = ResearchCandidateToStrategySpecAdapter().to_strategy_spec(
+                candidate_result.candidate
+            )
+        except ValueError as exc:
+            return ResearchPipelineResult(
+                hypothesis=hypothesis_result.hypothesis_output,
+                research_candidate=candidate_result.candidate,
+                strategy_spec=None,
+                errors=[str(exc)],
+                warnings=warnings,
+            )
+
         return ResearchPipelineResult(
             hypothesis=hypothesis_result.hypothesis_output,
             research_candidate=candidate_result.candidate,
-            strategy_spec=candidate_result.strategy_spec,
+            strategy_spec=updated_spec,
             errors=[],
             warnings=warnings,
         )

@@ -126,6 +126,7 @@ _CANNED: dict[str, dict] = {
                 "long_only": True,
             },
             "rebalance_frequency": "monthly",
+            "universe": ["SPY"],
         },
         "risk_model": {
             "name": "conservative-risk",

@@ -101,8 +101,27 @@ class ImprovementCycleResult:
         )
 
 
-class _DefaultScoreProvider(ScoreProvider):
-    """Wraps ScoringEngine to satisfy the ScoreProvider interface."""
+class DefaultScoreProvider(ScoreProvider):
+    """Wraps ScoringEngine to satisfy the ScoreProvider interface.
+
+    Benchmark params can be pre-configured at construction time so the
+    caller does not need to pass them on every score() call.  When
+    benchmark params are provided both at construction and call time, the
+    constructor values take precedence.
+
+    Args:
+        benchmark_symbol:     Ticker used for benchmark comparison labelling.
+        benchmark_return_pct: Pre-computed benchmark total return %; None
+                              to skip benchmark comparison.
+    """
+
+    def __init__(
+        self,
+        benchmark_symbol: str | None = None,
+        benchmark_return_pct: float | None = None,
+    ) -> None:
+        self._benchmark_symbol = benchmark_symbol
+        self._benchmark_return_pct = benchmark_return_pct
 
     def score(
         self,
@@ -111,11 +130,19 @@ class _DefaultScoreProvider(ScoreProvider):
         benchmark_symbol: str | None = None,
         benchmark_return_pct: float | None = None,
     ) -> ScoringResult:
+        # Call-time params take precedence over constructor-configured defaults.
         return ScoringEngine().score(
             backtest_result,
-            benchmark_symbol=benchmark_symbol,
-            benchmark_return_pct=benchmark_return_pct,
+            benchmark_symbol=(
+                benchmark_symbol if benchmark_symbol is not None else self._benchmark_symbol
+            ),
+            benchmark_return_pct=(
+                benchmark_return_pct if benchmark_return_pct is not None else self._benchmark_return_pct
+            ),
         )
+
+
+_DefaultScoreProvider = DefaultScoreProvider
 
 
 class _DefaultAnalysisProvider(AnalysisProvider):

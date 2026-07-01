@@ -152,6 +152,12 @@ class ResearchCampaignRunner:
         self._knowledge_store = knowledge_store
         self._universe = universe if universe is not None else ["SPY"]
         self._top_k = top_k
+        # Pre-build extractor; it is stateless so one instance per runner is fine.
+        if knowledge_store is not None:
+            from src.research_knowledge.knowledge_extractor import ResearchKnowledgeExtractor
+            self._extractor: ResearchKnowledgeExtractor | None = ResearchKnowledgeExtractor()
+        else:
+            self._extractor = None
 
     def run_campaign(
         self,
@@ -204,12 +210,9 @@ class ResearchCampaignRunner:
             successful.append(result)
             all_results.append(result)
 
-            if self._knowledge_store is not None:
+            if self._knowledge_store is not None and self._extractor is not None:
                 try:
-                    from src.research_knowledge.knowledge_extractor import (
-                        ResearchKnowledgeExtractor,
-                    )
-                    entry = ResearchKnowledgeExtractor().extract(result)
+                    entry = self._extractor.extract(result)
                     self._knowledge_store.save(entry)
                 except Exception as exc:  # noqa: BLE001
                     accumulated_warnings.append(f"knowledge extraction failed: {exc}")
