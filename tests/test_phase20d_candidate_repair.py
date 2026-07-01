@@ -53,8 +53,8 @@ def _make_candidate(
     factors = [
         AlphaFactor(
             name=f"factor_{i}",
-            factor_type=AlphaFactorType.MOMENTUM,
-            lookback=252,
+            factor_type=AlphaFactorType.HISTORICAL_VOLATILITY,
+            lookback=63 * (i + 1),  # unique lookbacks: 63, 126, 189, …
             weight=w,
             direction="positive",
         )

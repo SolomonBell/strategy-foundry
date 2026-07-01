@@ -8,7 +8,9 @@ without weakening the validator.
 Repairs performed (in order):
     1. portfolio_model.constraints.min_position_pct <= 0 → 0.01
     2. alpha_model factor weights with any negative values → take abs()
-    3. alpha_model factor weights whose abs-sum differs from 1.0 by > 0.05 → normalize
+    3. alpha_model: multiple MOMENTUM/RETURN_LOOKBACK factors (no oscillators
+       present) → keep highest-weight factor, remove others
+    4. alpha_model factor weights whose abs-sum differs from 1.0 by > 0.05 → normalize
 
 Issues NOT repaired (left for the validator to flag as errors):
     - Unsupported factor types
@@ -17,17 +19,32 @@ Issues NOT repaired (left for the validator to flag as errors):
     - Invalid date ranges
     - Impossible execution models
     - Factor weights that are exactly 0 (weight=0 is a hard validator error)
+    - Multiple momentum signals when oscillator signals are also present
+      (oscillator composite path allows them; no repair needed)
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from src.alpha.model import AlphaFactorType
 from src.research_candidate.model import ResearchCandidate
 
 
 _MIN_POSITION_PCT_DEFAULT: float = 0.01
 _WEIGHT_SUM_TOLERANCE: float = 0.05  # mirrors AlphaModelValidator._WEIGHT_SUM_TOLERANCE
+
+# The "pure momentum" signal family.  The executability validator requires
+# exactly one signal from this set when no oscillators are present.
+_MOMENTUM_FAMILY: frozenset[AlphaFactorType] = frozenset(
+    {AlphaFactorType.MOMENTUM, AlphaFactorType.RETURN_LOOKBACK}
+)
+
+# Oscillator signals that unlock the composite execution path, which allows
+# multiple momentum signals alongside them.
+_OSCILLATOR_FAMILY: frozenset[AlphaFactorType] = frozenset(
+    {AlphaFactorType.RSI, AlphaFactorType.HISTORICAL_VOLATILITY, AlphaFactorType.ATR}
+)
 
 
 @dataclass
@@ -77,7 +94,9 @@ class ResearchCandidateRepairService:
         warnings: list[str] = []
 
         self._repair_min_position_pct(candidate, warnings)
-        self._repair_factor_weights(candidate, warnings)
+        self._repair_negative_weights(candidate, warnings)
+        self._repair_momentum_family(candidate, warnings)
+        self._repair_weight_normalization(candidate, warnings)
 
         return ResearchCandidateRepairResult(candidate=candidate, warnings=warnings)
 
@@ -98,17 +117,17 @@ class ResearchCandidateRepairService:
             )
 
     # ------------------------------------------------------------------
-    # Repair 2+3: factor weights — negative → abs, then normalize to sum 1.0
+    # Repair 2: factor weights — negative → abs
     # ------------------------------------------------------------------
 
-    def _repair_factor_weights(
+    def _repair_negative_weights(
         self, candidate: ResearchCandidate, warnings: list[str]
     ) -> None:
         factors = candidate.alpha_model.factors
         if not factors:
             return
 
-        # Repair 2: any negative weight → take absolute values.
+        # Any negative weight → take absolute values.
         # Condition: all weights nonzero (weight=0 is a hard validator error;
         # leave it untouched so the validator can report it).
         has_negative = any(f.weight < 0 for f in factors)
@@ -122,7 +141,52 @@ class ResearchCandidateRepairService:
                 f"{original_weights!r} → converted to absolute values"
             )
 
-        # Repair 3: abs-sum not within tolerance of 1.0 → normalize.
+    # ------------------------------------------------------------------
+    # Repair 3: multiple MOMENTUM/RETURN_LOOKBACK factors → keep one
+    # ------------------------------------------------------------------
+
+    def _repair_momentum_family(
+        self, candidate: ResearchCandidate, warnings: list[str]
+    ) -> None:
+        """Remove excess MOMENTUM/RETURN_LOOKBACK factors, keeping the highest-weight one.
+
+        Only fires when oscillator-family signals are absent; the oscillator
+        composite path in the executability validator allows multiple momentum
+        signals alongside oscillators, so no repair is needed in that case.
+        """
+        factors = candidate.alpha_model.factors
+        momentum_factors = [f for f in factors if f.factor_type in _MOMENTUM_FAMILY]
+        oscillator_factors = [f for f in factors if f.factor_type in _OSCILLATOR_FAMILY]
+
+        if len(momentum_factors) <= 1 or oscillator_factors:
+            return
+
+        winner = max(momentum_factors, key=lambda f: abs(f.weight))
+        winner_id = id(winner)
+        removed = [f for f in momentum_factors if id(f) != winner_id]
+        removed_names = [f.name for f in removed]
+
+        candidate.alpha_model.factors = [
+            f for f in factors
+            if f.factor_type not in _MOMENTUM_FAMILY or id(f) == winner_id
+        ]
+
+        warnings.append(
+            f"removed extra momentum/lookback factor(s) {removed_names!r}; "
+            f"kept highest-weight factor '{winner.name}'"
+        )
+
+    # ------------------------------------------------------------------
+    # Repair 4: factor weights — normalize to sum 1.0
+    # ------------------------------------------------------------------
+
+    def _repair_weight_normalization(
+        self, candidate: ResearchCandidate, warnings: list[str]
+    ) -> None:
+        factors = candidate.alpha_model.factors
+        if not factors:
+            return
+
         total_abs = sum(abs(f.weight) for f in factors)
         if total_abs > 0 and abs(total_abs - 1.0) > _WEIGHT_SUM_TOLERANCE:
             original_weights = [f.weight for f in factors]
