@@ -1,5 +1,9 @@
 """Research pipeline orchestration for Strategy Foundry."""
 
+from src.research_pipeline.knowledge_guided_mutation import (
+    KnowledgeGuidedMutationService,
+    mutate_with_knowledge,
+)
 from src.research_pipeline.research_campaign_runner import (
     ResearchCampaignResult,
     ResearchCampaignRunner,
@@ -35,6 +39,8 @@ from src.research_pipeline.research_pipeline_service import (
 from src.research_pipeline.research_pipeline_store import ResearchPipelineStore
 
 __all__ = [
+    "KnowledgeGuidedMutationService",
+    "mutate_with_knowledge",
     "ResearchCampaignResult",
     "ResearchCampaignRunner",
     "ResearchCampaignStore",
