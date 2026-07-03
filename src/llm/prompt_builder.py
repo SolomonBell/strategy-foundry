@@ -282,13 +282,15 @@ _RESEARCH_CANDIDATE_GENERATION_SYSTEM = (
     "  DO NOT use research-only types: 'volatility', 'mean_reversion', 'volume_surprise'.\n"
     "- factors: include 1 to 5 factor objects. Weights must sum to 1.0.\n"
     "- No duplicate factors: two factors with the same factor_type AND same lookback are not allowed.\n"
+    "- use AT MOST ONE factor of type 'momentum' or 'return_lookback' "
+    "(combining two return/momentum factors is forbidden — see campaign constraints below).\n"
     "- entry_threshold must be strictly greater than exit_threshold.\n"
     "- execution frequency MUST be 'daily'.\n"
     "- long_only MUST be true.\n"
     "- allow_margin MUST be false.\n"
     "- allow_shorting MUST be false.\n"
     "- risk model must include at least one constraint.\n"
-    "- max_position_pct must be in (0, 1].\n"
+    "- max_position_pct must be <= 0.20 (campaign limit; see campaign constraints below).\n"
     "- minimum_holding_days must be >= 1.\n\n"
     "IMPORTANT: Return ONLY the raw JSON object above. "
     "Do not wrap it in markdown code fences (``` or ```json). "
@@ -316,6 +318,45 @@ def _serialize(data: dict) -> str:
     return json.dumps(data, sort_keys=True, indent=2)
 
 
+_RC_CAMPAIGN_CONSTRAINTS_SECTION = (
+    "## HARD CONSTRAINTS — violating any of these makes the candidate invalid\n\n"
+    "The following constraints are enforced before backtesting. "
+    "A candidate that violates any constraint is rejected immediately without running.\n\n"
+    "1. max_position_pct <= 0.20 — "
+    "portfolio_model.constraints.max_position_pct must not exceed 0.20 (20% per position). "
+    "Use 0.20 as the default unless the strategy explicitly needs a different position size.\n"
+    "2. long_only = true — "
+    "portfolio_model.constraints.long_only must always be true.\n"
+    "3. allow_margin = false — "
+    "risk_model.allow_margin must always be false.\n"
+    "4. allow_shorting = false — "
+    "risk_model.allow_shorting must always be false.\n"
+    "5. At most ONE momentum/return factor — "
+    "alpha_model.factors must contain at most one factor whose factor_type is "
+    "'momentum' or 'return_lookback'. "
+    "You may freely combine that one momentum/return factor with non-momentum factors "
+    "(rsi, historical_volatility, atr, sma_distance).\n\n"
+    "### Valid example (momentum + RSI, max_position_pct=0.20)\n\n"
+    '"factors": [\n'
+    '  {"name": "252d-momentum", "factor_type": "momentum",'
+    ' "lookback": 252, "weight": 0.70, "direction": "positive", "parameters": {}},\n'
+    '  {"name": "14d-rsi", "factor_type": "rsi",'
+    ' "lookback": 14, "weight": 0.30, "direction": "negative",'
+    ' "parameters": {"oversold": 30, "overbought": 70}}\n'
+    '],\n'
+    '"constraints": {"max_position_pct": 0.20, "long_only": true, ...}\n\n'
+    "### Invalid example — DO NOT produce either of the following\n\n"
+    '"factors": [\n'
+    '  {"name": "return-252", "factor_type": "return_lookback",'
+    ' "lookback": 252, "weight": 0.50, ...},\n'
+    '  {"name": "return-126", "factor_type": "return_lookback",'
+    ' "lookback": 126, "weight": 0.50, ...}\n'
+    "]  # INVALID: two return_lookback factors — only one momentum/return factor allowed\n\n"
+    '"constraints": {"max_position_pct": 0.35, ...}'
+    "  # INVALID: 0.35 exceeds the 0.20 campaign limit\n\n"
+)
+
+
 def _build_research_candidate_system() -> str:
     """Assemble the research-candidate system prompt with current catalog constraints."""
     from src.universe.catalog import approved_symbols, approved_universes
@@ -339,12 +380,13 @@ def _build_research_candidate_system() -> str:
         "Do not expand beyond the approved list.\n\n"
     )
 
-    # Insert before the closing JSON-only reminder so the constraint appears before "IMPORTANT"
+    # Insert campaign constraints and universe before the JSON-only reminder.
+    # Order: base schema → campaign hard constraints (with examples) → universe → reminder.
     trailer = _JSON_ONLY_REMINDER
     if _RESEARCH_CANDIDATE_GENERATION_SYSTEM.endswith(trailer):
         base = _RESEARCH_CANDIDATE_GENERATION_SYSTEM[: -len(trailer)]
-        return base + universe_section + trailer
-    return _RESEARCH_CANDIDATE_GENERATION_SYSTEM + universe_section
+        return base + _RC_CAMPAIGN_CONSTRAINTS_SECTION + universe_section + trailer
+    return _RESEARCH_CANDIDATE_GENERATION_SYSTEM + _RC_CAMPAIGN_CONSTRAINTS_SECTION + universe_section
 
 
 def _build_strategy_system(caps: ExecutionCapabilities) -> str:

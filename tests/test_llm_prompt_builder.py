@@ -752,3 +752,74 @@ def test_rc_system_is_distinct_from_hypothesis_prompt(builder, hypothesis_input)
 
 def test_rc_system_mentions_parameters_field(rc_system):
     assert "parameters" in rc_system
+
+
+# ---------------------------------------------------------------------------
+# Phase 24K: Research candidate hard constraint section
+# ---------------------------------------------------------------------------
+
+
+def test_rc_system_has_hard_constraints_section(rc_system):
+    assert "HARD CONSTRAINTS" in rc_system
+
+
+def test_rc_system_max_position_pct_limit_is_020(rc_system):
+    # The campaign hard limit must be stated explicitly as 0.20
+    assert "0.20" in rc_system
+    assert "max_position_pct" in rc_system
+
+
+def test_rc_system_forbids_multiple_momentum_return_factors(rc_system):
+    text = rc_system.lower()
+    assert "at most one" in text or "at most 1" in text or "only one" in text
+    # Ensure both factor type names appear near this constraint
+    assert "momentum" in text
+    assert "return_lookback" in text
+
+
+def test_rc_system_includes_valid_example(rc_system):
+    # Valid example must mention a specific valid config
+    assert "Valid example" in rc_system or "valid example" in rc_system.lower()
+    # max_position_pct=0.20 must appear in the example
+    assert "0.20" in rc_system
+
+
+def test_rc_system_includes_invalid_example(rc_system):
+    # Invalid example must warn about the two banned patterns
+    text = rc_system.lower()
+    assert "invalid" in text
+    # Must show that two return_lookback factors is wrong
+    assert "return-252" in rc_system or "return_252" in rc_system or "return_lookback" in rc_system
+
+
+def test_rc_system_invalid_example_shows_bad_max_position(rc_system):
+    # Invalid example must show that 0.35 (or similar >0.20 value) is wrong
+    assert "0.35" in rc_system
+
+
+def test_rc_system_explicitly_forbids_two_return_lookback_factors(rc_system):
+    # The invalid example must call out two return_lookback factors specifically
+    assert rc_system.count("return_lookback") >= 2 or "return-126" in rc_system or "return-252" in rc_system
+
+
+def test_rc_system_campaign_constraints_section_precedes_universe_section(rc_system):
+    hard_idx = rc_system.find("HARD CONSTRAINTS")
+    universe_idx = rc_system.find("Universe Selection Constraints")
+    assert hard_idx != -1
+    assert universe_idx != -1
+    assert hard_idx < universe_idx
+
+
+def test_rc_system_long_only_stated_in_campaign_constraints(rc_system):
+    assert "long_only" in rc_system
+    assert "true" in rc_system
+
+
+def test_rc_system_allow_margin_false_stated(rc_system):
+    assert "allow_margin" in rc_system
+    assert "false" in rc_system
+
+
+def test_rc_system_allow_shorting_false_stated(rc_system):
+    assert "allow_shorting" in rc_system
+    assert "false" in rc_system

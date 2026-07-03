@@ -162,23 +162,24 @@ class AIResearchCandidateGenerationService:
             errors describes all blocking issues.  Warnings from the validator
             are included regardless of outcome.
         """
-        # Step 1 — parse LLM output as ResearchCandidate
+        # Step 1 — parse LLM output as ResearchCandidate (pre-parse repairs collected)
+        pre_parse_warnings: list[str] = []
         try:
             candidate: ResearchCandidate = self._task_service.generate_research_candidate(
-                input
+                input, warnings=pre_parse_warnings
             )
         except ValueError as exc:
             return AIResearchCandidateGenerationResult(
                 candidate=None,
                 strategy_spec=None,
                 errors=[str(exc)],
-                warnings=[],
+                warnings=list(pre_parse_warnings),
             )
 
         # Step 2 — deterministic repair before validation
         repair_result = self._repair_service.repair(candidate)
         candidate = repair_result.candidate
-        repair_warnings: list[str] = list(repair_result.warnings)
+        repair_warnings: list[str] = list(pre_parse_warnings) + list(repair_result.warnings)
 
         # Step 3 — validate candidate structure across all layers
         validation = self._validator.validate(candidate)

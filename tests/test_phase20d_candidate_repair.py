@@ -409,7 +409,9 @@ class _StubTaskService:
     def __init__(self, candidate: ResearchCandidate) -> None:
         self._candidate = candidate
 
-    def generate_research_candidate(self, inp: StrategyGenerationInput) -> ResearchCandidate:
+    def generate_research_candidate(
+        self, inp: StrategyGenerationInput, *, warnings: list | None = None
+    ) -> ResearchCandidate:
         return self._candidate
 
 
@@ -499,7 +501,9 @@ class TestGenerationServiceIntegration:
         """A failing parse step should return before repair is ever called."""
 
         class _FailingTaskService:
-            def generate_research_candidate(self, inp: StrategyGenerationInput) -> ResearchCandidate:
+            def generate_research_candidate(
+                self, inp: StrategyGenerationInput, *, warnings: list | None = None
+            ) -> ResearchCandidate:
                 raise ValueError("LLM output could not be parsed")
 
         class _SpyRepairService:

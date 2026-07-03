@@ -37,6 +37,57 @@ from src.llm.provider import LLMProvider
 _FENCE_RE = re.compile(r"\A```(?:json)?[ \t]*\n(.*?)\n?[ \t]*```\Z", re.DOTALL)
 
 
+def _repair_universe_type_in_raw_data(
+    data: dict[str, Any], universe: list[str]
+) -> list[str]:
+    """Repair missing universe_type in the universe_model sub-dict of *data*.
+
+    Returns a list of warning strings (one entry per repair; empty when no
+    repair was needed or universe_type cannot be inferred).
+
+    Conditions for repair:
+        - data["universe_model"] is a dict
+        - data["universe_model"]["universe_type"] is absent
+        - *universe* is non-empty (required to infer the type)
+
+    Inference order:
+        1. Catalog lookup by universe_model["name"] (authoritative).
+        2. Fallback: single symbol → "single_symbol"; multiple → "etf_basket".
+
+    Fields that cannot be safely inferred are left as-is so they raise a
+    ValueError in the subsequent from_dict() call (no silent masking).
+    """
+    um_data = data.get("universe_model")
+    if not isinstance(um_data, dict):
+        return []
+    if "universe_type" in um_data:
+        return []
+    if not universe:
+        return []
+
+    # Step 1: catalog lookup by universe model name
+    um_name: str = str(um_data.get("name") or "")
+    if um_name:
+        from src.universe.catalog import _CATALOG  # noqa: PLC0415
+
+        cat_entry = _CATALOG.get(um_name.lower())
+        if cat_entry is not None:
+            inferred = cat_entry.universe_type
+            um_data["universe_type"] = inferred
+            return [
+                f"repaired missing universe_type from campaign universe: "
+                f"{um_name!r} → {inferred!r}"
+            ]
+
+    # Step 2: infer from input universe size
+    inferred = "single_symbol" if len(universe) == 1 else "etf_basket"
+    um_data["universe_type"] = inferred
+    return [
+        f"repaired missing universe_type from campaign universe: "
+        f"{universe!r} → {inferred!r}"
+    ]
+
+
 class LLMTaskService:
     """Connects structured LLM contracts to a provider and parses the response.
 
@@ -110,12 +161,20 @@ class LLMTaskService:
         )
 
     def generate_research_candidate(
-        self, inp: StrategyGenerationInput
+        self,
+        inp: StrategyGenerationInput,
+        *,
+        warnings: list[str] | None = None,
     ) -> "ResearchCandidate":
         """Generate a ResearchCandidate from *inp*.
 
         Args:
-            inp: Structured context containing the hypothesis and universe.
+            inp:      Structured context containing the hypothesis and universe.
+            warnings: Optional list to collect repair warnings.  When provided,
+                      any deterministic pre-parse repairs applied to the raw
+                      provider response are appended here as human-readable
+                      strings.  Pass an empty list to collect them; omit (or
+                      pass None) to discard them silently.
 
         Returns:
             A ResearchCandidate parsed from the provider response.
@@ -129,6 +188,12 @@ class LLMTaskService:
         request = self._builder.build_research_candidate_generation_request(inp)
         response = self._provider.complete(request)
         data = self._parse_json(response.content, "research_candidate_generation")
+
+        # Pre-parse repair: fill in missing universe_type when it can be inferred.
+        repair_warnings = _repair_universe_type_in_raw_data(data, list(inp.universe))
+        if warnings is not None:
+            warnings.extend(repair_warnings)
+
         return self._parse_contract(
             ResearchCandidate, data, "research_candidate_generation"
         )

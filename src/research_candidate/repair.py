@@ -7,10 +7,14 @@ without weakening the validator.
 
 Repairs performed (in order):
     1. portfolio_model.constraints.min_position_pct <= 0 → 0.01
-    2. alpha_model factor weights with any negative values → take abs()
-    3. alpha_model: multiple MOMENTUM/RETURN_LOOKBACK factors (no oscillators
+    2. universe_model: fill empty symbols from catalog by name
+    3. universe_model: normalize symbols to uppercase, remove duplicates, default benchmark
+    4. portfolio_model.selection_value <= 0 for TOP_N → 2 (multi) or 1 (single-symbol)
+       (runs after 2-3 so catalog-filled symbols are available as universe size)
+    5. alpha_model factor weights with any negative values → take abs()
+    6. alpha_model: multiple MOMENTUM/RETURN_LOOKBACK factors (no oscillators
        present) → keep highest-weight factor, remove others
-    4. alpha_model factor weights whose abs-sum differs from 1.0 by > 0.05 → normalize
+    7. alpha_model factor weights whose abs-sum differs from 1.0 by > 0.05 → normalize
 
 Issues NOT repaired (left for the validator to flag as errors):
     - Unsupported factor types
@@ -21,6 +25,8 @@ Issues NOT repaired (left for the validator to flag as errors):
     - Factor weights that are exactly 0 (weight=0 is a hard validator error)
     - Multiple momentum signals when oscillator signals are also present
       (oscillator composite path allows them; no repair needed)
+    - selection_value <= 0 for TOP_PERCENT or THRESHOLD (cannot safely infer)
+    - selection_value <= 0 for TOP_N when universe size cannot be determined
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from src.alpha.model import AlphaFactorType
+from src.portfolio.model import PortfolioSelectionMethod
 from src.research_candidate.model import ResearchCandidate
 from src.universe.model import UniverseModel
 
@@ -95,11 +102,12 @@ class ResearchCandidateRepairService:
         warnings: list[str] = []
 
         self._repair_min_position_pct(candidate, warnings)
+        self._repair_catalog_lookup(candidate, warnings)   # fills empty symbols from catalog
+        self._repair_universe_model(candidate, warnings)   # normalises case + benchmark
+        self._repair_selection_value(candidate, warnings)  # needs symbols from above two
         self._repair_negative_weights(candidate, warnings)
         self._repair_momentum_family(candidate, warnings)
         self._repair_weight_normalization(candidate, warnings)
-        self._repair_catalog_lookup(candidate, warnings)  # fills empty symbols from catalog
-        self._repair_universe_model(candidate, warnings)  # normalises case + benchmark
 
         return ResearchCandidateRepairResult(candidate=candidate, warnings=warnings)
 
@@ -120,7 +128,52 @@ class ResearchCandidateRepairService:
             )
 
     # ------------------------------------------------------------------
-    # Repair 2: factor weights — negative → abs
+    # Repair 2: portfolio_model.selection_value <= 0 for TOP_N
+    # ------------------------------------------------------------------
+
+    def _repair_selection_value(
+        self, candidate: ResearchCandidate, warnings: list[str]
+    ) -> None:
+        """Repair selection_value <= 0 for TOP_N when universe size is known.
+
+        Inference rules:
+            universe_size >= 2  → repair to 2
+            universe_size == 1  → repair to 1
+
+        Precedence for universe size:
+            1. candidate.universe_model.symbols (normalised from LLM or Phase 24H)
+            2. candidate.portfolio_model.universe (from LLM portfolio_model.universe)
+
+        If neither source yields a non-empty symbol list, the value is left
+        untouched so the validator can raise a hard error with full context.
+        Only TOP_N is repaired; TOP_PERCENT and THRESHOLD are never safely
+        inferable from universe size alone.
+        """
+        pm = candidate.portfolio_model
+        if pm.selection_method != PortfolioSelectionMethod.TOP_N:
+            return
+        if pm.selection_value > 0:
+            return
+
+        # Determine universe size from the most authoritative source.
+        um = candidate.universe_model
+        if um is not None and um.symbols:
+            universe_size = len(um.symbols)
+        elif pm.universe:
+            universe_size = len(pm.universe)
+        else:
+            return  # cannot infer safely; leave for validator
+
+        original = pm.selection_value
+        repaired = 2 if universe_size >= 2 else 1
+        pm.selection_value = float(repaired)
+        warnings.append(
+            f"repaired portfolio_model.selection_value from {original} to {repaired} "
+            f"for top_n selection"
+        )
+
+    # ------------------------------------------------------------------
+    # Repair 4: factor weights — negative → abs
     # ------------------------------------------------------------------
 
     def _repair_negative_weights(
@@ -145,7 +198,7 @@ class ResearchCandidateRepairService:
             )
 
     # ------------------------------------------------------------------
-    # Repair 3: multiple MOMENTUM/RETURN_LOOKBACK factors → keep one
+    # Repair 5: multiple MOMENTUM/RETURN_LOOKBACK factors → keep one
     # ------------------------------------------------------------------
 
     def _repair_momentum_family(
@@ -180,7 +233,7 @@ class ResearchCandidateRepairService:
         )
 
     # ------------------------------------------------------------------
-    # Repair 4: factor weights — normalize to sum 1.0
+    # Repair 6: factor weights — normalize to sum 1.0
     # ------------------------------------------------------------------
 
     def _repair_weight_normalization(
@@ -201,7 +254,7 @@ class ResearchCandidateRepairService:
             )
 
     # ------------------------------------------------------------------
-    # Repair 5: universe_model — fill empty symbols from catalog by name
+    # Repair 7: universe_model — fill empty symbols from catalog by name
     # ------------------------------------------------------------------
 
     def _repair_catalog_lookup(
@@ -233,7 +286,7 @@ class ResearchCandidateRepairService:
         )
 
     # ------------------------------------------------------------------
-    # Repair 6: universe_model — normalize symbols and default benchmark
+    # Repair 8: universe_model — normalize symbols and default benchmark
     # ------------------------------------------------------------------
 
     def _repair_universe_model(
