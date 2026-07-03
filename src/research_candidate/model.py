@@ -290,6 +290,14 @@ class ResearchCandidateValidator:
             universe_warnings = candidate.universe_model.validate_warnings()
             warnings.extend(f"universe model: {w}" for w in universe_warnings)
 
+            # Catalog check: all symbols must be in the approved set.
+            # Only run when symbols are non-empty (structural errors above cover empty).
+            if candidate.universe_model.symbols:
+                from src.universe.catalog import validate_symbols as _catalog_validate
+
+                catalog_errors = _catalog_validate(candidate.universe_model.symbols)
+                errors.extend(f"universe model: {e}" for e in catalog_errors)
+
         # Top-level warnings
         if not candidate.tags:
             warnings.append(

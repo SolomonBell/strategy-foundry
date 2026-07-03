@@ -98,7 +98,8 @@ class ResearchCandidateRepairService:
         self._repair_negative_weights(candidate, warnings)
         self._repair_momentum_family(candidate, warnings)
         self._repair_weight_normalization(candidate, warnings)
-        self._repair_universe_model(candidate, warnings)
+        self._repair_catalog_lookup(candidate, warnings)  # fills empty symbols from catalog
+        self._repair_universe_model(candidate, warnings)  # normalises case + benchmark
 
         return ResearchCandidateRepairResult(candidate=candidate, warnings=warnings)
 
@@ -200,7 +201,39 @@ class ResearchCandidateRepairService:
             )
 
     # ------------------------------------------------------------------
-    # Repair 5: universe_model — normalize symbols and default benchmark
+    # Repair 5: universe_model — fill empty symbols from catalog by name
+    # ------------------------------------------------------------------
+
+    def _repair_catalog_lookup(
+        self, candidate: ResearchCandidate, warnings: list[str]
+    ) -> None:
+        """If universe_model.name matches a catalog basket and symbols is empty, fill it.
+
+        Only fires when symbols is an empty list.  Non-empty symbol lists are
+        left as-is (even if they differ from the catalog) so the validator can
+        report any unknown symbols as hard errors.  Unknown symbols are never
+        silently replaced with SPY.
+        """
+        um: UniverseModel | None = candidate.universe_model
+        if um is None or um.symbols:
+            return
+
+        from src.universe.catalog import _CATALOG  # noqa: PLC0415
+
+        catalog_um = _CATALOG.get(um.name)
+        if catalog_um is None:
+            return
+
+        um.symbols = list(catalog_um.symbols)
+        if um.benchmark is None:
+            um.benchmark = catalog_um.benchmark
+        warnings.append(
+            f"repaired universe_model: filled empty symbols for catalog basket "
+            f"{um.name!r} with {um.symbols!r}"
+        )
+
+    # ------------------------------------------------------------------
+    # Repair 6: universe_model — normalize symbols and default benchmark
     # ------------------------------------------------------------------
 
     def _repair_universe_model(

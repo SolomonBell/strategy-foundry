@@ -316,6 +316,37 @@ def _serialize(data: dict) -> str:
     return json.dumps(data, sort_keys=True, indent=2)
 
 
+def _build_research_candidate_system() -> str:
+    """Assemble the research-candidate system prompt with current catalog constraints."""
+    from src.universe.catalog import approved_symbols, approved_universes
+
+    syms = sorted(approved_symbols())
+    universes = approved_universes()
+
+    basket_lines = "\n".join(
+        f"  - {name}: [{', '.join(um.symbols)}]"
+        for name, um in sorted(universes.items())
+    )
+    universe_section = (
+        "\n\n## Universe Selection Constraints\n\n"
+        "Choose ONLY from the approved symbols and named baskets below. "
+        "Do NOT invent arbitrary tickers — unapproved symbols are a hard validation error.\n\n"
+        f"### Approved symbols\n{', '.join(syms)}\n\n"
+        "### Approved named baskets\n"
+        "Set universe_model.name to a basket name and include its symbols:\n"
+        f"{basket_lines}\n\n"
+        "If the user specifies a universe, prefer symbols from that universe. "
+        "Do not expand beyond the approved list.\n\n"
+    )
+
+    # Insert before the closing JSON-only reminder so the constraint appears before "IMPORTANT"
+    trailer = _JSON_ONLY_REMINDER
+    if _RESEARCH_CANDIDATE_GENERATION_SYSTEM.endswith(trailer):
+        base = _RESEARCH_CANDIDATE_GENERATION_SYSTEM[: -len(trailer)]
+        return base + universe_section + trailer
+    return _RESEARCH_CANDIDATE_GENERATION_SYSTEM + universe_section
+
+
 def _build_strategy_system(caps: ExecutionCapabilities) -> str:
     """Assemble the strategy-generation system prompt with execution capabilities."""
     return (
@@ -437,7 +468,7 @@ class LLMPromptBuilder:
         """
         return LLMRequest(
             messages=[
-                LLMMessage(role="system", content=_RESEARCH_CANDIDATE_GENERATION_SYSTEM),
+                LLMMessage(role="system", content=_build_research_candidate_system()),
                 LLMMessage(role="user", content=_serialize(inp.to_dict())),
             ],
             temperature=0.0,
