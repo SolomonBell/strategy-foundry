@@ -234,26 +234,27 @@ class TestNoRepair:
         result = ResearchCandidateRepairService().repair(candidate)
         assert result.candidate.portfolio_model.selection_value == pytest.approx(5.0)
 
-    def test_top_percent_zero_not_repaired(self):
+    def test_top_percent_zero_repaired_to_20(self):
+        # Phase 25C: TOP_PERCENT sv=0 is now repaired to 20.0 (top 20%)
         candidate = _make_candidate(
             selection_method=PortfolioSelectionMethod.TOP_PERCENT,
             selection_value=0.0,
             portfolio_universe=["SPY", "QQQ"],
         )
         result = ResearchCandidateRepairService().repair(candidate)
-        # TOP_PERCENT with 0 is left for the validator
-        assert result.candidate.portfolio_model.selection_value == pytest.approx(0.0)
-        assert not any("selection_value" in w for w in result.warnings)
+        assert result.candidate.portfolio_model.selection_value == pytest.approx(20.0)
+        assert any("selection_value" in w and "top_percent" in w.lower() for w in result.warnings)
 
-    def test_threshold_zero_not_repaired(self):
+    def test_threshold_zero_repaired_to_05(self):
+        # Phase 25C: THRESHOLD sv=0 is now repaired to 0.5 (midpoint of (0,1])
         candidate = _make_candidate(
             selection_method=PortfolioSelectionMethod.THRESHOLD,
             selection_value=0.0,
             portfolio_universe=["SPY", "QQQ"],
         )
         result = ResearchCandidateRepairService().repair(candidate)
-        assert result.candidate.portfolio_model.selection_value == pytest.approx(0.0)
-        assert not any("selection_value" in w for w in result.warnings)
+        assert result.candidate.portfolio_model.selection_value == pytest.approx(0.5)
+        assert any("selection_value" in w and "threshold" in w.lower() for w in result.warnings)
 
     def test_top_n_zero_without_universe_not_repaired(self):
         # Cannot infer: no universe_model, no portfolio_model.universe
@@ -370,7 +371,8 @@ class TestIntegration:
         assert not val.valid
         assert any("selection_value" in e for e in val.errors)
 
-    def test_top_percent_zero_still_fails_validation(self):
+    def test_top_percent_zero_passes_validation_after_repair(self):
+        # Phase 25C: TOP_PERCENT sv=0 is now repaired to 20.0, so validation passes.
         from src.portfolio.model import PortfolioModelValidator
 
         candidate = _make_candidate(
@@ -380,7 +382,7 @@ class TestIntegration:
         )
         result = ResearchCandidateRepairService().repair(candidate)
         val = PortfolioModelValidator().validate(result.candidate.portfolio_model)
-        assert not val.valid
+        assert val.valid
 
     def test_ai_service_repair_warning_in_result(self):
         """AIResearchCandidateGenerationService propagates selection_value repair warning."""

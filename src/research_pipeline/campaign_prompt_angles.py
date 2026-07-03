@@ -13,11 +13,19 @@ Public API:
     build_iteration_prompt(original, i)    — Expand the campaign prompt for one iteration.
     build_knowledge_section(entries, max)  — Format prior findings for prompt injection.
     build_iteration_prompt_with_knowledge  — Angle-expanded prompt with knowledge section.
+    IterationLesson                        — Compact lesson from one completed iteration.
+    extract_iteration_lesson(result, idx)  — Extract a lesson from a ResearchExecutionResult.
+    build_failure_lessons_section(lessons) — Format lessons into a directive prompt block.
+    build_iteration_prompt_with_lessons    — Prompt with knowledge + failure lessons.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.research_pipeline.research_execution_service import ResearchExecutionResult
 
 
 @dataclass(frozen=True)
@@ -232,3 +240,254 @@ def build_iteration_prompt_with_knowledge(
         return base
     section = build_knowledge_section(knowledge_entries, max_knowledge_entries)
     return f"{base}\n\n{section}"
+
+
+# ---------------------------------------------------------------------------
+# Failure-learning: IterationLesson, extraction, and prompt injection
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class IterationLesson:
+    """Compact lesson extracted from one completed or failed campaign iteration.
+
+    Carries enough context for the prompt builder to warn Claude away from
+    repeating a strategy's approach.  All metric fields are Optional because
+    not every iteration reaches the scoring stage.
+
+    Attributes:
+        iteration:             1-based iteration number.
+        strategy_name:         candidate.name, or "unknown" if not available.
+        overall_assessment:    From AnalysisReport.overall_assessment, or "unknown".
+        sharpe:                Sharpe ratio from the backtest, or None.
+        cagr_pct:              CAGR percentage from the backtest, or None.
+        trade_count:           Total trades executed, or None.
+        max_drawdown_pct:      Max drawdown percentage (positive), or None.
+        failure_reasons:       Hard failures from ScoringResult, or pipeline errors.
+        weaknesses:            Top weaknesses from AnalysisReport.
+        suggested_improvements: Top suggestions from AnalysisReport.
+    """
+
+    iteration: int
+    strategy_name: str
+    overall_assessment: str
+    sharpe: float | None
+    cagr_pct: float | None
+    trade_count: int | None
+    max_drawdown_pct: float | None
+    failure_reasons: list[str] = field(default_factory=list)
+    weaknesses: list[str] = field(default_factory=list)
+    suggested_improvements: list[str] = field(default_factory=list)
+
+
+def extract_iteration_lesson(
+    result: "ResearchExecutionResult",
+    iteration_index: int,
+) -> "IterationLesson | None":
+    """Extract a lesson from a completed or failed iteration result.
+
+    Returns None only when the result carries no actionable information
+    (e.g. an empty error sentinel with no metrics and no analysis).
+
+    Args:
+        result:          ResearchExecutionResult from one campaign iteration.
+        iteration_index: Zero-based iteration index.
+
+    Returns:
+        An IterationLesson, or None when no useful information is available.
+    """
+    # Strategy name from pipeline result.
+    rc = getattr(result.pipeline_run.result, "research_candidate", None)
+    strategy_name: str = rc.name if rc is not None else "unknown"
+
+    # Key metrics from the backtest execution result.
+    sharpe: float | None = None
+    cagr_pct: float | None = None
+    trade_count: int | None = None
+    max_drawdown_pct: float | None = None
+    if result.execution_result is not None:
+        m = result.execution_result.metrics
+        if "sharpe_ratio" in m:
+            sharpe = float(m["sharpe_ratio"])
+        if "cagr_pct" in m:
+            cagr_pct = float(m["cagr_pct"])
+        if "total_trades" in m:
+            trade_count = int(m["total_trades"])
+        if "max_drawdown_pct" in m:
+            max_drawdown_pct = float(m["max_drawdown_pct"])
+
+    # Failure reasons: prefer score_result hard failures, fall back to errors.
+    failure_reasons: list[str] = []
+    if result.score_result is not None and result.score_result.failure_reasons:
+        failure_reasons = list(result.score_result.failure_reasons)
+    elif result.errors:
+        # Cap to keep the prompt concise.
+        failure_reasons = list(result.errors[:3])
+
+    # Analysis report fields.
+    weaknesses: list[str] = []
+    suggested_improvements: list[str] = []
+    overall_assessment = "unknown"
+    if result.analysis_report is not None:
+        weaknesses = list(result.analysis_report.weaknesses)
+        suggested_improvements = list(result.analysis_report.suggested_improvements)
+        overall_assessment = result.analysis_report.overall_assessment
+
+    # Skip entirely when there is nothing actionable to feed back.
+    has_metrics = sharpe is not None
+    has_failures = bool(failure_reasons)
+    has_analysis = bool(weaknesses)
+    if not (has_metrics or has_failures or has_analysis):
+        return None
+
+    return IterationLesson(
+        iteration=iteration_index + 1,
+        strategy_name=strategy_name,
+        overall_assessment=overall_assessment,
+        sharpe=sharpe,
+        cagr_pct=cagr_pct,
+        trade_count=trade_count,
+        max_drawdown_pct=max_drawdown_pct,
+        failure_reasons=failure_reasons,
+        weaknesses=weaknesses,
+        suggested_improvements=suggested_improvements,
+    )
+
+
+def build_failure_lessons_section(
+    lessons: list[IterationLesson],
+    max_lessons: int = 5,
+) -> str:
+    """Format prior iteration lessons into a directive prompt block.
+
+    Presents each lesson with its key metrics and failure reasons so the
+    LLM can explicitly avoid repeating the same approaches.
+
+    Args:
+        lessons:     IterationLesson list, oldest-first.
+        max_lessons: Maximum number of lessons to include (most recent wins).
+
+    Returns:
+        Multi-line string ready for prompt injection, or "" when lessons is empty.
+    """
+    if not lessons:
+        return ""
+
+    # Most recent lessons are most relevant; cap total shown.
+    shown = lessons[-max_lessons:]
+
+    lines: list[str] = [
+        "## Prior Iteration Results — Avoid Repeating These Patterns",
+        "",
+        "The following strategies failed or underperformed. "
+        "Do NOT repeat their approach in this iteration.",
+        "",
+    ]
+
+    for lesson in shown:
+        name_part = (
+            f" [{lesson.strategy_name}]"
+            if lesson.strategy_name and lesson.strategy_name != "unknown"
+            else ""
+        )
+        lines.append(
+            f"Iteration {lesson.iteration}{name_part}"
+            f" — assessment: {lesson.overall_assessment}"
+        )
+
+        # Key metrics.
+        metrics_parts: list[str] = []
+        if lesson.sharpe is not None:
+            metrics_parts.append(f"Sharpe={lesson.sharpe:.3f}")
+        if lesson.cagr_pct is not None:
+            metrics_parts.append(f"CAGR={lesson.cagr_pct:.1f}%")
+        if lesson.trade_count is not None:
+            metrics_parts.append(f"Trades={lesson.trade_count}")
+        if lesson.max_drawdown_pct is not None:
+            metrics_parts.append(f"Drawdown={lesson.max_drawdown_pct:.1f}%")
+        if metrics_parts:
+            lines.append(f"  Metrics: {', '.join(metrics_parts)}")
+
+        # No-trade special warning — most actionable signal.
+        if lesson.trade_count == 0:
+            lines.append(
+                "  WARNING: zero trades executed — entry thresholds are too restrictive;"
+                " use a more sensitive signal or substantially lower thresholds."
+            )
+
+        # Hard failures from scorer.
+        if lesson.failure_reasons:
+            shown_fr = lesson.failure_reasons[:3]
+            lines.append(f"  Hard failures: {'; '.join(shown_fr)}")
+
+        # Top weaknesses.
+        if lesson.weaknesses:
+            shown_wk = lesson.weaknesses[:2]
+            lines.append(f"  Weaknesses: {'; '.join(shown_wk)}")
+
+        # Top suggestions.
+        if lesson.suggested_improvements:
+            shown_si = lesson.suggested_improvements[:2]
+            lines.append(f"  Suggestions: {'; '.join(shown_si)}")
+
+        lines.append(
+            "  → Choose a meaningfully different signal, lookback, or factor combination."
+        )
+        lines.append("")
+
+    # Hard-constraints reminder — always appended after the lessons so the LLM
+    # reads it last (recency effect) and does not treat "try something different"
+    # as permission to violate non-negotiable constraints.
+    lines.extend([
+        "CRITICAL REMINDER — these constraints are non-negotiable and apply to every iteration:",
+        "- portfolio_model.constraints.max_position_pct MUST be <= 0.20"
+        " (never use 0.25, 0.30, or any value above 0.20)",
+        "- portfolio_model.selection_value MUST be > 0 for top_n"
+        " (use 2 for multi-symbol universes, 1 for single-symbol)",
+        "- alpha_model.factors: use at most ONE factor of type 'momentum' or 'return_lookback'",
+        "- risk_model.allow_margin = false; risk_model.allow_shorting = false;"
+        " portfolio_model.constraints.long_only = true",
+        "",
+    ])
+
+    return "\n".join(lines)
+
+
+def build_iteration_prompt_with_lessons(
+    original_prompt: str,
+    iteration_index: int,
+    knowledge_entries: list,
+    prior_lessons: list[IterationLesson],
+    max_knowledge_entries: int = 5,
+    max_lessons: int = 5,
+) -> str:
+    """Build a prompt that includes both knowledge entries and failure lessons.
+
+    Extends ``build_iteration_prompt_with_knowledge`` by appending a failure-
+    lesson block derived from *prior_lessons*.  The lessons block is placed
+    after the knowledge section so the LLM reads diversity guidance first,
+    then accumulated knowledge, then hard failure lessons.
+
+    When *prior_lessons* is empty (first iteration), the output is identical
+    to ``build_iteration_prompt_with_knowledge``.
+
+    Args:
+        original_prompt:       The campaign-level prompt supplied by the user.
+        iteration_index:       Zero-based iteration counter.
+        knowledge_entries:     Entries extracted from successful prior iterations.
+        prior_lessons:         Lessons extracted from ALL prior iterations.
+        max_knowledge_entries: Cap on knowledge entries shown.
+        max_lessons:           Cap on lessons shown.
+
+    Returns:
+        Expanded prompt string.
+    """
+    base = build_iteration_prompt_with_knowledge(
+        original_prompt, iteration_index, knowledge_entries, max_knowledge_entries
+    )
+    if not prior_lessons:
+        return base
+    lessons_section = build_failure_lessons_section(prior_lessons, max_lessons)
+    if not lessons_section:
+        return base
+    return f"{base}\n\n{lessons_section}"

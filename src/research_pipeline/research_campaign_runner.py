@@ -22,7 +22,8 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from src.research_pipeline.campaign_prompt_angles import (
-    build_iteration_prompt_with_knowledge,
+    build_iteration_prompt_with_lessons,
+    extract_iteration_lesson,
     get_angle,
 )
 
@@ -200,53 +201,61 @@ class ResearchCampaignRunner:
         accumulated_warnings: list[str] = []
         # Knowledge entries accumulated during THIS campaign (oldest-first).
         campaign_knowledge: list[Any] = []
+        # Failure lessons accumulated during THIS campaign (oldest-first).
+        # Extracted from every iteration (success and failure) so the next
+        # iteration can learn from all prior outcomes.
+        prior_lessons: list[Any] = []
 
         for i in range(iterations):
             angle = get_angle(i)
             # Select which entries are fed into this iteration's prompt.
-            # Newest-first selection: take the last max_knowledge_entries from the list
-            # (most recent), then pass the full accumulated list and let
-            # build_iteration_prompt_with_knowledge handle ordering internally.
             knowledge_used = (
                 campaign_knowledge[-self._max_knowledge_entries:]
                 if campaign_knowledge
                 else []
             )
-            expanded_prompt = build_iteration_prompt_with_knowledge(
-                prompt, i, campaign_knowledge, self._max_knowledge_entries
+            expanded_prompt = build_iteration_prompt_with_lessons(
+                prompt, i, campaign_knowledge, prior_lessons,
+                max_knowledge_entries=self._max_knowledge_entries,
             )
             iteration_metadata: dict[str, Any] = {
                 "research_angle": angle.name,
                 "iteration_index": i,
                 "knowledge_entry_ids_used": [e.id for e in knowledge_used],
                 "knowledge_entry_count_used": len(knowledge_used),
+                "prior_lessons_count": len(prior_lessons),
             }
+
+            # Run the iteration; convert exceptions into a sentinel result so
+            # the lesson-extraction path below runs uniformly for all outcomes.
             try:
                 result = self._demo_runner.run(
                     expanded_prompt, self._universe, metadata=iteration_metadata
                 )
             except Exception as exc:  # noqa: BLE001
                 accumulated_errors.append(f"iteration exception: {exc}")
-                all_results.append(_make_error_sentinel(prompt, str(exc)))
-                continue
+                result = _make_error_sentinel(prompt, str(exc))
 
+            all_results.append(result)
             accumulated_warnings.extend(result.warnings)
 
             if not result.valid:
                 accumulated_errors.extend(result.errors)
-                all_results.append(result)
-                continue
+            else:
+                successful.append(result)
 
-            successful.append(result)
-            all_results.append(result)
+                if self._knowledge_store is not None and self._extractor is not None:
+                    try:
+                        entry = self._extractor.extract(result)
+                        self._knowledge_store.save(entry)
+                        campaign_knowledge.append(entry)
+                    except Exception as exc:  # noqa: BLE001
+                        accumulated_warnings.append(f"knowledge extraction failed: {exc}")
 
-            if self._knowledge_store is not None and self._extractor is not None:
-                try:
-                    entry = self._extractor.extract(result)
-                    self._knowledge_store.save(entry)
-                    campaign_knowledge.append(entry)
-                except Exception as exc:  # noqa: BLE001
-                    accumulated_warnings.append(f"knowledge extraction failed: {exc}")
+            # Extract a lesson from this iteration for future prompts.
+            lesson = extract_iteration_lesson(result, i)
+            if lesson is not None:
+                prior_lessons.append(lesson)
 
         completed = len(successful)
         failed = len(all_results) - completed

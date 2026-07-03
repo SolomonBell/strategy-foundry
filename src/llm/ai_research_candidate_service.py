@@ -176,7 +176,20 @@ class AIResearchCandidateGenerationService:
                 warnings=list(pre_parse_warnings),
             )
 
-        # Step 2 — deterministic repair before validation
+        # Step 2a — pre-repair: stamp portfolio_model.universe from the input
+        # universe when the LLM omitted it.  This ensures _repair_selection_value()
+        # always has universe-size information even when the LLM generates an
+        # unknown catalog name or leaves the universe array empty.
+        # The authoritative post-validation stamp still happens in
+        # ResearchPipelineService.generate_strategy() after this call returns.
+        if input.universe and not candidate.portfolio_model.universe:
+            candidate.portfolio_model.universe = list(input.universe)
+            pre_parse_warnings.append(
+                f"pre-repair: stamped portfolio_model.universe from input "
+                f"({list(input.universe)!r}) — LLM left it empty"
+            )
+
+        # Step 2b — deterministic repair before validation
         repair_result = self._repair_service.repair(candidate)
         candidate = repair_result.candidate
         repair_warnings: list[str] = list(pre_parse_warnings) + list(repair_result.warnings)

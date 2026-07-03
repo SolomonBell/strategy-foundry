@@ -9,8 +9,12 @@ Repairs performed (in order):
     1. portfolio_model.constraints.min_position_pct <= 0 → 0.01
     2. universe_model: fill empty symbols from catalog by name
     3. universe_model: normalize symbols to uppercase, remove duplicates, default benchmark
-    4. portfolio_model.selection_value <= 0 for TOP_N → 2 (multi) or 1 (single-symbol)
-       (runs after 2-3 so catalog-filled symbols are available as universe size)
+    4. portfolio_model.selection_value <= 0 for any selection method:
+         TOP_N      → 2 (multi-symbol universe) or 1 (single-symbol)
+                      (runs after 2-3 so catalog-filled symbols are available)
+                      (left unrepaired when universe size cannot be determined)
+         THRESHOLD  → 0.5  (midpoint of valid (0, 1] range)
+         TOP_PERCENT → 20.0  (top 20%; valid range is (0, 100])
     5. alpha_model factor weights with any negative values → take abs()
     6. alpha_model: multiple MOMENTUM/RETURN_LOOKBACK factors (no oscillators
        present) → keep highest-weight factor, remove others
@@ -25,7 +29,6 @@ Issues NOT repaired (left for the validator to flag as errors):
     - Factor weights that are exactly 0 (weight=0 is a hard validator error)
     - Multiple momentum signals when oscillator signals are also present
       (oscillator composite path allows them; no repair needed)
-    - selection_value <= 0 for TOP_PERCENT or THRESHOLD (cannot safely infer)
     - selection_value <= 0 for TOP_N when universe size cannot be determined
 """
 
@@ -128,49 +131,65 @@ class ResearchCandidateRepairService:
             )
 
     # ------------------------------------------------------------------
-    # Repair 2: portfolio_model.selection_value <= 0 for TOP_N
+    # Repair 2: portfolio_model.selection_value <= 0
     # ------------------------------------------------------------------
 
     def _repair_selection_value(
         self, candidate: ResearchCandidate, warnings: list[str]
     ) -> None:
-        """Repair selection_value <= 0 for TOP_N when universe size is known.
+        """Repair selection_value <= 0 for all selection methods.
 
-        Inference rules:
-            universe_size >= 2  → repair to 2
-            universe_size == 1  → repair to 1
+        Per-method repair rules:
+            TOP_N:       infer from universe size (≥ 2 → 2, == 1 → 1).
+                         Requires at least one non-empty symbol source; leaves
+                         the value untouched when universe size is unknown so
+                         the validator can raise a hard error with full context.
+            THRESHOLD:   repair to 0.5 — midpoint of the valid (0, 1] range
+                         and the natural default for a normalised score gate.
+            TOP_PERCENT: repair to 20.0 — top 20% is a sensible percentage
+                         default; the valid range is (0, 100].
 
-        Precedence for universe size:
-            1. candidate.universe_model.symbols (normalised from LLM or Phase 24H)
-            2. candidate.portfolio_model.universe (from LLM portfolio_model.universe)
-
-        If neither source yields a non-empty symbol list, the value is left
-        untouched so the validator can raise a hard error with full context.
-        Only TOP_N is repaired; TOP_PERCENT and THRESHOLD are never safely
-        inferable from universe size alone.
+        Precedence for TOP_N universe size:
+            1. candidate.universe_model.symbols (normalised from LLM or catalog)
+            2. candidate.portfolio_model.universe (stamped from input before repair)
         """
         pm = candidate.portfolio_model
-        if pm.selection_method != PortfolioSelectionMethod.TOP_N:
-            return
         if pm.selection_value > 0:
             return
 
-        # Determine universe size from the most authoritative source.
-        um = candidate.universe_model
-        if um is not None and um.symbols:
-            universe_size = len(um.symbols)
-        elif pm.universe:
-            universe_size = len(pm.universe)
-        else:
-            return  # cannot infer safely; leave for validator
+        method = pm.selection_method
 
-        original = pm.selection_value
-        repaired = 2 if universe_size >= 2 else 1
-        pm.selection_value = float(repaired)
-        warnings.append(
-            f"repaired portfolio_model.selection_value from {original} to {repaired} "
-            f"for top_n selection"
-        )
+        if method == PortfolioSelectionMethod.TOP_N:
+            um = candidate.universe_model
+            if um is not None and um.symbols:
+                universe_size = len(um.symbols)
+            elif pm.universe:
+                universe_size = len(pm.universe)
+            else:
+                return  # cannot infer safely; leave for validator
+            original = pm.selection_value
+            repaired = 2 if universe_size >= 2 else 1
+            pm.selection_value = float(repaired)
+            warnings.append(
+                f"repaired portfolio_model.selection_value from {original} to {repaired} "
+                f"for top_n selection"
+            )
+
+        elif method == PortfolioSelectionMethod.THRESHOLD:
+            original = pm.selection_value
+            pm.selection_value = 0.5
+            warnings.append(
+                f"repaired portfolio_model.selection_value from {original} to 0.5 "
+                f"for threshold selection"
+            )
+
+        elif method == PortfolioSelectionMethod.TOP_PERCENT:
+            original = pm.selection_value
+            pm.selection_value = 20.0
+            warnings.append(
+                f"repaired portfolio_model.selection_value from {original} to 20.0 "
+                f"for top_percent selection"
+            )
 
     # ------------------------------------------------------------------
     # Repair 4: factor weights — negative → abs
