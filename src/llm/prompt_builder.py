@@ -13,6 +13,11 @@ Builders defined here:
     LLMPromptBuilder.build_hypothesis_request
     LLMPromptBuilder.build_strategy_generation_request
     LLMPromptBuilder.build_result_critique_request
+
+Public helpers:
+
+    STRATEGY_FROM_EDGE_PREAMBLE              — Faithful-implementation directive text.
+    build_strategy_from_edge_hypothesis(edge) — Wrap a user edge in the preamble.
 """
 
 from __future__ import annotations
@@ -542,3 +547,50 @@ class LLMPromptBuilder:
                 "version": _PROMPT_VERSION,
             },
         )
+
+
+# ---------------------------------------------------------------------------
+# Strategy-from-Edge: user-directed faithful implementation
+# ---------------------------------------------------------------------------
+
+
+STRATEGY_FROM_EDGE_PREAMBLE = """\
+## User-Directed Strategy Implementation
+
+The user has described their specific trading edge below. You MUST implement it faithfully.
+
+PRESERVATION RULES — do not violate any of these:
+- Do NOT replace the user's stated entry logic with different signals.
+- Do NOT replace the user's stated exit logic with different logic.
+- Preserve ALL named indicators (RSI, momentum, moving averages, ATR, etc.) exactly as stated.
+- Preserve ALL stated thresholds and parameter values where the user gave specific numbers.
+- Preserve the user's stated universe and position sizing intent where given.
+- Only infer implementation details the user has omitted (e.g., lookback periods when unstated).
+
+EXAMPLES of faithful vs. unfaithful interpretation:
+
+  GOOD: User says "enter long when RSI crosses above 30" → implement RSI with that threshold.
+  BAD:  User says "enter long when RSI crosses above 30" → substitutes a momentum signal instead.
+
+  GOOD: User says "exit when momentum turns negative" → implement exit on negative momentum.
+  BAD:  User says "exit when momentum turns negative" → substitutes RSI overbought exit instead.
+
+## User's Trading Edge Description
+
+"""
+
+
+def build_strategy_from_edge_hypothesis(edge_description: str) -> str:
+    """Wrap a user-stated trading edge in a faithful-implementation preamble.
+
+    The returned string is passed as the hypothesis to the existing research
+    pipeline.  The preamble instructs the LLM to preserve the user's exact
+    entry/exit logic and named indicators rather than inventing a different strategy.
+
+    Args:
+        edge_description: The user's natural-language description of their trading edge.
+
+    Returns:
+        Preamble + edge_description, ready to be used as a pipeline hypothesis.
+    """
+    return STRATEGY_FROM_EDGE_PREAMBLE + edge_description

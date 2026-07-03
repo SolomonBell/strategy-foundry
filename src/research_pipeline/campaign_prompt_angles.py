@@ -7,6 +7,7 @@ improving the diversity of candidates produced by a multi-iteration campaign.
 No randomness.  No LLM calls.  No I/O.  Pure string/data utilities.
 
 Public API:
+    AVOID_MARKET_ENTIRELY                  — Sentinel lesson text for market-avoidance pattern.
     ResearchAngle                          — Immutable angle name + description pair.
     RESEARCH_ANGLES                        — Ordered tuple of all 13 defined angles.
     get_angle(i)                           — Return the angle for iteration index i (cyclic).
@@ -164,6 +165,8 @@ RESEARCH_ANGLES: tuple[ResearchAngle, ...] = (
 )
 
 
+AVOID_MARKET_ENTIRELY = "Do not solve drawdown by avoiding the market entirely."
+
 _DIVERSITY_CONSTRAINTS = """\
 Constraints for this iteration (apply to all angles):
 - Use at most one of MOMENTUM or RETURN_LOOKBACK unless also using RSI, HISTORICAL_VOLATILITY, or ATR.
@@ -172,7 +175,10 @@ Constraints for this iteration (apply to all angles):
 - Avoid strategies likely to produce fewer than 10 trades in the evaluation window.
 - Optimize for high Sharpe ratio through robustness and diversification, not leverage.
 - Do not use shorting or margin (long_only=True, allow_shorting=False, allow_margin=False).
-- Keep position sizing realistic (max_position_pct ≤ 0.20)."""
+- Keep position sizing realistic (max_position_pct ≤ 0.20).
+- Do not set entry_threshold above 0.40; values above 0.40 force strategies into cash and produce zero or very few trades.
+- Do not use HISTORICAL_VOLATILITY with direction=negative as a primary or sole signal; inverse-volatility timing avoids equity rallies and consistently underperforms in sustained uptrends.
+- allow_cash=True is a risk management tool, not a strategy; combined with restrictive thresholds it causes market avoidance rather than genuine risk control."""
 
 
 def get_angle(iteration_index: int) -> ResearchAngle:
@@ -393,6 +399,13 @@ def extract_iteration_lesson(
         weaknesses = list(result.analysis_report.weaknesses)
         suggested_improvements = list(result.analysis_report.suggested_improvements)
         overall_assessment = result.analysis_report.overall_assessment
+    elif trade_count is not None and trade_count < 10:
+        # Synthesize market-avoidance weakness when no analysis report is available
+        # so the lesson always surfaces this critical signal in failure feedback.
+        weaknesses.append(
+            f"executed only {trade_count} trade(s); likely market-avoidance due to overly"
+            " restrictive entry filters or allow_cash=True without a clear regime signal"
+        )
 
     # Skip entirely when there is nothing actionable to feed back.
     has_metrics = sharpe is not None
@@ -470,11 +483,22 @@ def build_failure_lessons_section(
         if metrics_parts:
             lines.append(f"  Metrics: {', '.join(metrics_parts)}")
 
-        # No-trade special warning — most actionable signal.
-        if lesson.trade_count == 0:
+        # Low/no-trade warning — most actionable market-avoidance signal.
+        if lesson.trade_count is not None and lesson.trade_count < 10:
+            if lesson.trade_count == 0:
+                lines.append(
+                    "  WARNING: zero trades executed — entry thresholds are too restrictive;"
+                    " use a more sensitive signal or substantially lower thresholds."
+                )
+            else:
+                lines.append(
+                    f"  WARNING: only {lesson.trade_count} trade(s) executed — strategy was"
+                    " too defensive; lower entry_threshold (≤ 0.40) or ease exit criteria."
+                )
             lines.append(
-                "  WARNING: zero trades executed — entry thresholds are too restrictive;"
-                " use a more sensitive signal or substantially lower thresholds."
+                f'  LESSON: "{AVOID_MARKET_ENTIRELY}"'
+                " Seeking low drawdown through low market exposure is not a strategy —"
+                " it avoids both risk and return. Stay invested with proper position sizing."
             )
 
         # Hard failures from scorer.

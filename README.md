@@ -1,208 +1,508 @@
 # Strategy Foundry
 
-**An autonomous quantitative research platform that repeatedly discovers, validates, and learns from systematic trading strategies using real historical evidence.**
+**An AI-powered quantitative research platform that translates trading ideas into backtested strategies — and autonomously discovers new ones.**
 
 ---
 
-## What Problem It Solves
+Strategy Foundry has two primary workflows:
 
-Financial research literature describes hundreds of documented market anomalies, factor premia, and systematic edges. Converting any one of them into a reproducible, testable, evidence-grounded strategy is slow and manual: read the paper, write the rules, code the backtest, interpret the results, iterate.
+- **Strategy from Edge** — you describe a trading idea in plain English; the platform implements it, validates it, backtests it, and delivers a scored analysis report.
+- **Research Campaign** — the platform autonomously generates, backtests, and ranks a population of strategy candidates, learning from failures to improve each iteration.
 
-Strategy Foundry automates that research-to-test cycle. It ingests research material, generates structured strategy hypotheses, compiles those hypotheses into executable strategies, runs historical backtests, scores and analyzes the results, and feeds every finding back into the next generation of ideas — accumulating a searchable knowledge base that makes each subsequent cycle smarter than the last.
+Both workflows share the same pipeline: `ResearchCandidate → Repair → Validation → StrategySpec → LEAN Code → Backtest → Scoring → Analysis`.
 
 ---
 
-## Why This Is Not "LLM Writes Trading Code"
+## Features
 
-Most AI-meets-quant demos have the LLM generate code and run it. Strategy Foundry deliberately does not do that.
-
-| Prompt-to-code approach | Strategy Foundry |
+| Capability | Description |
 |---|---|
-| LLM outputs Python | LLM outputs a structured JSON artifact (hypothesis, ResearchCandidate) |
-| Code runs directly | Deterministic validator rejects anything invalid |
-| Hard to version or compare | Every artifact is typed, versioned, and persisted |
-| One shot, no memory | Every run's outcome is stored as reusable knowledge |
-| LLM chooses how to execute | LLM is constrained to what the compiler can actually build |
-
-The LLM is a structured proposal engine. It generates hypotheses and strategy descriptions. Deterministic systems — validators, compilers, a LEAN backtesting engine — decide whether those proposals are coherent, executable, and evidence-supported. Results feed back into future hypotheses via the Research Knowledge Engine.
+| **Strategy-from-Edge** | Natural language → implemented, backtested strategy |
+| **Autonomous campaigns** | Multi-iteration strategy search with failure learning |
+| **ResearchCandidate schema** | Structured representation of every strategy hypothesis |
+| **Deterministic repair** | Auto-fixes malformed LLM output before validation |
+| **LEAN integration** | Generates C# LEAN project files and executes real backtests |
+| **AI-assisted generation** | Claude translates hypotheses into structured strategy specs |
+| **Scoring engine** | 0–100 composite score across Sharpe, CAGR, drawdown, trade count |
+| **Benchmark comparison** | Computes excess return vs SPY (or any benchmark) from local cache |
+| **Analysis reports** | Rule-based assessment with strengths, weaknesses, and suggestions |
+| **Campaign learning** | Failure lessons and market-avoidance detection fed back into prompts |
+| **Strategy diversification** | 13 research angles rotated across campaign iterations |
+| **Walk-forward hooks** | In-sample / out-of-sample date fields on every StrategySpec |
+| **Knowledge store** | Extracts and persists learnings from successful iterations |
 
 ---
 
 ## Architecture
 
 ```
-Research Corpus (ResearchDocument, ResearchCorpus)
-        │
-        ▼
-AI Hypothesis Generation (AIHypothesisService)
-   ← informed by Research Knowledge Engine
-        │
-        ▼
-ResearchCandidate (AlphaModel + PortfolioModel + RiskModel + ExecutionModel)
-        │
-        ▼
-Compiler / Adapters  →  StrategySpec  →  StrategyIR
-        │
-        ▼
-LEAN Code Generator  →  QCAlgorithm Python + config.json
-        │
-        ▼
-Backtest Engine (simulated fast-path or real LEAN/Docker)
-        │
-        ▼
-Scoring Engine  →  Scorecard (Sharpe, CAGR, drawdown, benchmark)
-        │
-        ▼
-Analysis Agent  →  AnalysisReport (strengths, weaknesses, assessment)
-        │
-        ▼
-Mutation Service  →  next-generation ResearchCandidates
-        │
-        ▼
-Optimization Loop (repeated mutation → backtest → score cycles)
-        │
-        ▼
-Knowledge Extractor  →  ResearchKnowledgeEntry (persisted)
-        │
-        └──────────────────────────────────► informs future Hypothesis Generation
+┌──────────────────────────────────────────────────────┐
+│                      CLI Layer                        │
+│  strategy-from-edge   research-campaign   research-demo│
+└────────────────────┬─────────────────────────────────┘
+                     │
+                     ▼
+┌──────────────────────────────────────────────────────┐
+│              ResearchDemoRunner                       │
+│   ResearchExecutionService  +  ResearchExecutionStore │
+└────────────┬─────────────────────────────────────────┘
+             │
+   ┌─────────▼──────────┐
+   │  Stage 1: LLM      │  ← LLMPromptBuilder + ClaudeProvider / MockProvider
+   │  ResearchCandidate │
+   └─────────┬──────────┘
+             │
+   ┌─────────▼──────────┐
+   │  Stage 1b: Repair  │  ← ResearchCandidateRepairService
+   │  + Validation      │  ← ResearchCandidateValidator
+   └─────────┬──────────┘
+             │
+   ┌─────────▼──────────┐
+   │  Stage 2: Spec     │  ← ResearchCandidateToStrategySpecAdapter
+   │  + LEAN Code Gen   │  ← LeanProjectGenerator
+   └─────────┬──────────┘
+             │
+   ┌─────────▼──────────┐
+   │  Stage 3: Backtest │  ← LeanBacktestEngine (real) / SimulatedBacktestRunner
+   │  BacktestResult    │
+   └─────────┬──────────┘
+             │
+   ┌─────────▼──────────┐
+   │  Stage 4: Scoring  │  ← ScoringEngine (0–100 composite)
+   │  ScoringResult     │  ← Benchmark return from parquet cache
+   └─────────┬──────────┘
+             │
+   ┌─────────▼──────────┐
+   │  Stage 5: Analysis │  ← AnalysisAgent (rule-based)
+   │  AnalysisReport    │  ← Executive summary, strengths, weaknesses
+   └────────────────────┘
+             │
+   ┌─────────▼──────────┐
+   │  Persistence       │  ← JSON files in data/research_execution_results/
+   │  + Campaign Store  │  ← data/research_campaigns/
+   └────────────────────┘
 ```
 
 ---
 
-## Current Capabilities
+## Pipeline Stages
 
-- **Research Corpus** — structured ingestion of papers, reports, and notes that grounds all AI generation
-- **Knowledge-Aware Hypothesis Generation** — AI generates structured hypotheses informed by prior experiment findings
-- **ResearchCandidate model** — structured representation with AlphaModel, PortfolioModel, RiskModel, and ExecutionModel
-- **Structural and executability validation** — schema checks and static analysis against what the compiler can actually build
-- **ExecutionCapabilities contract** — single source of truth for supported strategy types, injected into every AI prompt
-- **QuantStrategyDSL compiler** — translates ResearchCandidates through a typed IR into QCAlgorithm Python
-- **LEAN code generation** — deterministic Python + config from StrategyIR; real LEAN snake_case API
-- **Simulated backtest engine** — fast, reproducible synthetic metrics for development and testing
-- **Real LEAN backtesting** — full QuantConnect backtests via Docker when `--backtest-mode real`
-- **Scoring engine** — evaluates Sharpe, CAGR, max drawdown, trade count, benchmark outperformance
-- **Analysis agent** — structured narrative of results grounded in backtest evidence
-- **Mutation service** — generates next-generation ResearchCandidates from analysis reports
-- **Optimization loop** — autonomous repeated mutation → backtest → score cycles with persistence
-- **Research Knowledge Engine** — deterministic extraction, structured storage, and context-aware retrieval of research findings
-- **Pipeline persistence** — every run stored as JSON with full provenance
-- **Mock LLM provider** — fully deterministic, no API key needed for all development and testing
+### Stage 1 — LLM Generation
+
+The pipeline begins with a hypothesis string. Claude translates it into a `ResearchCandidate` JSON object containing a complete alpha model, portfolio model, risk model, and execution model.
+
+For `strategy-from-edge`, the hypothesis is prefixed with an explicit **preservation directive** instructing the LLM to implement the user's stated signals faithfully — not substitute them with different indicators.
+
+### Stage 1b — Repair and Validation
+
+Raw LLM output passes through `ResearchCandidateRepairService` before validation:
+
+- `selection_value ≤ 0` → repaired to a sensible default per selection method
+- `portfolio_model.universe` missing → stamped from the input universe
+- `min_position_pct = 0` → repaired to 0.01
+
+After repair, `ResearchCandidateValidator` enforces all structural invariants. Hard constraint violations (e.g. `max_position_pct > 0.20`) are **rejected**, not repaired — the distinction is intentional.
+
+### Stage 2 — StrategySpec and LEAN Code Generation
+
+`ResearchCandidateToStrategySpecAdapter` converts the validated candidate into a `StrategySpec`. From the spec, `LeanProjectGenerator` emits a complete C# LEAN algorithm project ready for backtesting.
+
+### Stage 3 — Backtesting
+
+Two modes:
+- **Simulated** — fast deterministic metrics, no LEAN required. Used for development and testing.
+- **Real** — runs the generated C# project through the LEAN CLI in Docker against locally cached historical data.
+
+### Stage 4 — Scoring
+
+`ScoringEngine` scores each result on a 0–100 scale across Sharpe ratio, CAGR, maximum drawdown, and trade count. When benchmark data is available in the local parquet cache, it also computes `excess_return_pct` and `outperformed_benchmark`.
+
+### Stage 5 — Analysis
+
+`AnalysisAgent` produces a structured `AnalysisReport` with an executive summary, strengths, weaknesses, risk assessment, benchmark assessment, and suggested improvements. When a `StrategySpec` is provided, the report includes in-sample and out-of-sample date fields.
 
 ---
 
-## Quickstart
+## ResearchCandidate
+
+`ResearchCandidate` is the structured representation of a strategy hypothesis before backtesting. It contains:
+
+| Sub-model | Key fields |
+|---|---|
+| `AlphaModel` | `factors` (1–5), `entry_threshold`, `exit_threshold`, `score_method` |
+| `PortfolioModel` | `selection_method`, `selection_value`, `weighting_method`, `constraints` |
+| `RiskModel` | `constraints` list, `allow_margin`, `allow_shorting` |
+| `ExecutionModel` | `style`, `frequency`, `cost`, `minimum_holding_days` |
+
+**Executable factor types**: `momentum`, `return_lookback`, `sma_distance`, `rsi`, `historical_volatility`, `atr`.
+
+The schema enforces `long_only = true`, `allow_margin = false`, `max_position_pct ≤ 0.20`, and at most one momentum/return factor per candidate.
+
+---
+
+## StrategySpec
+
+`StrategySpec` is the canonical serializable strategy representation produced by the adapter from a validated `ResearchCandidate`. It carries:
+
+- Date fields: `in_sample_start`, `in_sample_end`, `out_of_sample_start`, `out_of_sample_end`
+- Entry and exit rules as human-readable strings
+- Signal definitions (name, description, lookback)
+- Position sizing, benchmark ticker, rebalance frequency
+
+StrategySpecs are saved as JSON and can be loaded directly by `generate-lean-project`, `run-backtest`, `score-backtest`, and `analyze-backtest`.
+
+---
+
+## LEAN Integration
+
+The platform generates complete LEAN algorithm projects from a `StrategySpec`:
+
+1. `LeanProjectGenerator.generate()` emits a C# algorithm implementing the factor logic
+2. `write_lean_project()` writes the project into the LEAN workspace directory
+3. `LeanBacktestEngine.run()` invokes `lean backtest` inside Docker
+4. Results are parsed from LEAN's output JSON into `BacktestExecutionResult`
+
+**Requirements for real mode**: Docker, the LEAN Docker image (`quantconnect/lean`), the `lean` CLI, and locally cached market data in LEAN's daily equity ZIP format. Use `fetch-data` + `convert-data` to prepare data from Yahoo Finance.
+
+---
+
+## Validation & Repair
+
+### Why repair exists
+
+LLMs occasionally produce structurally sound JSON with minor numeric constraint violations — `selection_value = 0`, an empty universe array, `min_position_pct = 0`. These are deterministically correctable. Repair catches them before validation so valid strategies are not silently discarded.
+
+### What repair fixes
+
+| Field | Problem | Repair |
+|---|---|---|
+| `selection_value` (TOP_N) | ≤ 0 | → 2 (or 1 for single-symbol universe) |
+| `selection_value` (THRESHOLD) | ≤ 0 | → 0.5 |
+| `selection_value` (TOP_PERCENT) | ≤ 0 | → 20.0 |
+| `portfolio_model.universe` | empty / missing | → stamped from input universe |
+| `min_position_pct` | = 0 | → 0.01 |
+
+### What repair does not fix
+
+Campaign hard constraints are **rejected**, not repaired:
+- `max_position_pct > 0.20` → rejected
+- Duplicate momentum/return factors → rejected
+- `allow_shorting = true` → rejected
+
+A single wrong number is a fixable LLM artifact. Violating a campaign constraint indicates a fundamentally different strategy than requested — that decision belongs to the user.
+
+---
+
+## Campaign Learning
+
+### Failure lessons
+
+After each iteration, `extract_iteration_lesson()` captures key metrics and failure reasons into an `IterationLesson`. These are formatted by `build_failure_lessons_section()` and injected into the next iteration's prompt:
+
+```
+## Prior Iteration Results — Avoid Repeating These Patterns
+
+Iteration 3 [low-drawdown-trend] — assessment: underperformed
+  Metrics: Sharpe=-0.130, CAGR=1.1%, Trades=149
+  Hard failures: sharpe below minimum
+  → Choose a meaningfully different signal, lookback, or factor combination.
+```
+
+### Market-avoidance detection
+
+The platform explicitly discourages strategies that avoid the market rather than manage its risk. When a strategy executes fewer than 10 trades, the lesson section includes:
+
+> **"Do not solve drawdown by avoiding the market entirely."**
+
+This lesson was added after observing campaigns where strategies responded to drawdown pressure by making filters so restrictive they simply stopped trading — producing near-zero CAGR while appearing to control drawdown.
+
+### Knowledge store
+
+Successful iterations are summarized into `ResearchKnowledgeEntry` objects and saved to disk. These entries are loaded into subsequent iteration prompts to build on what has worked.
+
+### Strategy diversification
+
+Campaigns rotate through 13 research angles:
+
+`high-sharpe-trend` · `momentum-rsi-reversion` · `momentum-volatility-filter` · `low-drawdown-trend` · `low-turnover-long-lookback` · `shorter-adaptive-lookback` · `atr-regime-filter` · `balanced-multi-factor` · `defensive-trend` · `higher-trade-count` · `rsi-mean-reversion` · `cross-asset-confirmation` · `regime-switching-drawdown`
+
+When an angle produces hard failures, `get_diverse_angle()` skips it for subsequent iterations. The prompt constraints also explicitly warn against:
+
+- `entry_threshold > 0.40` (causes cash parking)
+- `HISTORICAL_VOLATILITY direction=negative` as a primary signal (inverse-vol timing underperforms in bull markets)
+- `allow_cash=True` without a clear regime rationale
+
+---
+
+## Benchmark Comparison
+
+When market data is available in the local parquet cache, the scoring engine computes the benchmark's total return over the backtest's in-sample period and stores `benchmark_return_pct`, `excess_return_pct`, and `outperformed_benchmark` on the `ScoringResult`. The analysis report includes a benchmark assessment section regardless of data availability.
+
+---
+
+## Walk-Forward Support
+
+Every `StrategySpec` carries four date fields: `in_sample_start`, `in_sample_end`, `out_of_sample_start`, `out_of_sample_end`. The `AnalysisReport` includes these dates in `supporting_metrics` and references the out-of-sample period in the executive summary when a spec is available.
+
+Full walk-forward backtesting (running the strategy on the OOS period and reporting combined metrics) is planned for a future phase.
+
+---
+
+## Installation
+
+### Prerequisites
+
+- Python 3.12+
+- Docker (for real LEAN backtesting)
+- `lean` CLI (`pip install lean`)
+- Anthropic API key (for `--provider claude` mode)
+
+### Setup
 
 ```bash
+git clone https://github.com/yourorg/strategy-foundry
+cd strategy-foundry
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-pytest            # ~3,951 tests, no API key or Docker needed
-ruff check src tests
+cp .env.example .env   # add ANTHROPIC_API_KEY
+```
+
+### `.env` configuration
+
+```
+ANTHROPIC_API_KEY=sk-ant-...
+ANTHROPIC_MODEL=claude-sonnet-5   # or claude-haiku-4-5-20251001 for lower cost
+```
+
+### LEAN workspace
+
+```bash
+mkdir lean-workspace && cd lean-workspace
+lean init          # creates lean.json
+```
+
+### Fetch market data
+
+```bash
+python -m src.cli fetch-data SPY --start 2015-01-01 --end 2024-12-31
+python -m src.cli convert-data SPY --workspace-dir lean-workspace
 ```
 
 ---
 
-## Example CLI Usage
+## CLI Examples
 
-### Check your environment
+### Strategy from Edge
 
-```bash
-.venv/bin/python -m src.cli env-check
-```
-
-### Run the research pipeline (hypothesis → ResearchCandidate → StrategySpec)
+Describe your trading idea in plain English. The platform implements it faithfully.
 
 ```bash
-# Mock provider — no API key needed
-.venv/bin/python -m src.cli research-pipeline-run \
-  --hypothesis "12-month price momentum predicts future outperformance in large-cap US equities" \
+# Simulated backtest (fast, no Docker required)
+python -m src.cli strategy-from-edge \
+  "Buy SPY when the 20-day return is positive and RSI is above 50. Exit when momentum turns negative." \
   --universe SPY \
-  --provider mock
+  --provider claude
 
-# Claude — requires ANTHROPIC_API_KEY
-export ANTHROPIC_API_KEY="sk-ant-..."
-.venv/bin/python -m src.cli research-pipeline-run \
-  --hypothesis "12-month price momentum predicts future outperformance in large-cap US equities" \
+# Real LEAN backtest
+python -m src.cli strategy-from-edge \
+  "Buy SPY when RSI crosses below 35. Exit when RSI recovers above 55." \
   --universe SPY \
   --provider claude \
-  --model claude-sonnet-4-6
+  --backtest-mode real
+
+# Multi-symbol universe
+python -m src.cli strategy-from-edge \
+  "Rank SPY, QQQ, TLT, and GLD by 3-month momentum. Hold the top 2." \
+  --universe SPY QQQ TLT GLD \
+  --provider claude
 ```
 
-### Validate a strategy spec
+### Research Campaign
+
+The platform autonomously generates and evaluates strategy candidates across multiple iterations.
 
 ```bash
-.venv/bin/python -m src.cli validate-spec examples/specs/spy_momentum_demo.json
-```
-
-### Generate a LEAN project from a spec
-
-```bash
-.venv/bin/python -m src.cli generate-lean-project examples/specs/spy_momentum_demo.json \
-  --output-dir lean-workspace/projects/
-```
-
-### Run a full AI experiment (hypothesis → backtest → score → analysis)
-
-```bash
-# Simulated backtest, mock AI — no keys or Docker needed
-.venv/bin/python -m src.cli run-ai-experiment \
-  --corpus-path examples/research/sample_corpus.json \
-  --universe SPY \
-  --provider mock \
-  --backtest-mode simulated \
-  --output experiment_result.json
-
-# Real backtest with Claude (requires ANTHROPIC_API_KEY + lean CLI + Docker)
-export ANTHROPIC_API_KEY="sk-ant-..."
-.venv/bin/python -m src.cli run-ai-experiment \
-  --corpus-path examples/research/sample_corpus.json \
-  --universe SPY \
+# 10-iteration campaign
+python -m src.cli research-campaign \
+  "Find a momentum strategy for large-cap US equities with Sharpe > 0.5" \
+  --universe SPY QQQ IWM \
   --provider claude \
-  --model claude-sonnet-4-6 \
+  --iterations 10
+
+# With knowledge store (learns across iterations)
+python -m src.cli research-campaign \
+  "Find a low-drawdown trend strategy using ETFs" \
+  --universe SPY QQQ TLT GLD \
+  --provider claude \
+  --iterations 10 \
   --backtest-mode real \
-  --workspace-dir lean-workspace
+  --knowledge-store-dir data/research_knowledge
 ```
 
-### Run a batch of AI experiments and inspect diversity
+### Other commands
 
 ```bash
-.venv/bin/python -m src.cli run-ai-batch \
-  --corpus-path examples/research/sample_corpus.json \
-  --universe SPY \
-  --provider mock \
-  --backtest-mode simulated \
-  --count 3 \
-  --output batch_result.json
+python -m src.cli env-check
+python -m src.cli score-backtest results/execution_result.json --spec-path results/strategy_spec.json
+python -m src.cli analyze-backtest results/execution_result.json --spec-path results/strategy_spec.json
+```
 
-.venv/bin/python -m src.cli inspect-ai-batch batch_result.json
+---
+
+## Example Output
+
+```
+Strategy from Edge
+
+Edge:        Buy SPY when the 20-day return is positive and RSI is above 50.
+Universe:    SPY
+Provider:    claude
+Run ID:      a4c2f891-3b17-4d1e-8c55-7f9e0d2a1b3c
+
+Candidate:   spy-momentum-rsi-v1
+Strategy:    spy-20d-return-rsi50-trend
+Spec ID:     hyp-a4c2f891
+
+Backtest:    COMPLETED
+Sharpe:      0.8214
+CAGR:        11.34%
+Max DD:      14.72%
+Win Rate:    56.8%
+Score:       68.5 / 100  [PASS]
+Assessment:  ADEQUATE
+
+Saved:       data/research_execution_results/a4c2f891-....json
+```
+
+---
+
+## Repository Structure
+
+```
+strategy-foundry/
+├── src/
+│   ├── cli.py                          # All CLI commands
+│   ├── llm/
+│   │   ├── prompt_builder.py           # All LLM prompts + strategy-from-edge preamble
+│   │   ├── claude_provider.py          # Anthropic API client
+│   │   └── mock_provider.py            # Deterministic offline provider
+│   ├── research_pipeline/
+│   │   ├── research_execution_service.py   # 4-stage pipeline orchestrator
+│   │   ├── research_campaign_runner.py     # Multi-iteration campaign
+│   │   └── campaign_prompt_angles.py       # 13 angles + failure learning
+│   ├── research_candidate/
+│   │   ├── model.py                    # ResearchCandidate + validator
+│   │   ├── repair.py                   # Deterministic pre-validation repair
+│   │   └── adapter.py                  # ResearchCandidate → StrategySpec
+│   ├── scoring/
+│   │   └── score_engine.py             # 0–100 composite scorer + benchmark
+│   ├── analysis/
+│   │   └── analysis_agent.py           # Rule-based AnalysisReport generator
+│   ├── backtesting/
+│   │   └── lean_engine.py              # LEAN CLI + Docker executor
+│   ├── generators/
+│   │   └── lean.py                     # C# LEAN algorithm code generator
+│   └── universe/
+│       └── catalog.py                  # Approved symbols and named baskets
+├── tests/                              # 5,468+ tests; zero LLM or network calls
+└── data/
+    ├── cache/                          # Parquet files (market data)
+    ├── research_execution_results/     # Per-run JSON records
+    ├── research_campaigns/             # Campaign summary JSON files
+    └── research_knowledge/             # Knowledge entry JSON files
 ```
 
 ---
 
 ## Testing
 
-```
-pytest            → 3,951 tests passing (no API key, no Docker, no network)
-ruff check src tests  → clean
-```
+The test suite has **5,468 tests** covering every module, with zero LLM calls, zero network calls, and zero backtest execution in tests.
 
-Tests cover every public interface, every validator path, every compiler branch, and every CLI command. The mock provider is deterministic and sufficient for full test coverage. Real Claude and LEAN runs are manual.
+```bash
+.venv/bin/pytest                  # full suite
+.venv/bin/ruff check src tests    # linting
+```
 
 ---
 
-## Tech Stack
+## Design Philosophy
 
-| Layer | Technology |
-|---|---|
-| AI / LLM | Anthropic Claude API (`claude-sonnet-4-6` default), swappable via `LLMProvider` |
-| Backtesting | QuantConnect LEAN (Docker), or fast simulated engine |
-| Data | yfinance for OHLCV; local CSV cache |
-| Validation | Custom typed validators and `ExecutionCapabilities` contract |
-| Persistence | JSON file-per-entity stores (pipeline runs, knowledge entries, optimization state) |
-| Language | Python 3.13 |
-| Testing | pytest, ruff |
+**Modularity over monoliths.** Every pipeline stage is an injected dependency. `ResearchExecutionService` doesn't know whether the backtest runner is LEAN or simulated; `ScoringEngine` doesn't know which LLM generated the strategy. Stages can be swapped, tested, or extended independently.
+
+**Repair over silent failure.** The LLM occasionally generates numeric values that are slightly wrong. These are caught and corrected deterministically before validation, so valid strategies are not discarded due to LLM formatting quirks.
+
+**Deterministic behavior.** The same inputs always produce the same outputs. No random seeds in production code; no nondeterministic retries in tests. Prompt builders are pure functions. Research angles cycle deterministically.
+
+**Reproducibility.** Every pipeline run is persisted as a JSON record with its full input, output, errors, and warnings. Nothing is ephemeral.
+
+**Composability.** The CLI exposes individual pipeline stages (`score-backtest`, `analyze-backtest`, `generate-lean-project`) so users can run partial pipelines or build their own workflows around the pieces.
 
 ---
 
-## Disclaimer
+## Limitations
 
-This is research and educational software. It does not execute live trades, manage real capital, or connect to any brokerage. Backtested results have well-known limitations — they do not predict live performance, can overfit, and do not account for real execution costs and market impact. Nothing produced by this system is financial advice. Use at your own risk.
+- **Factor types are constrained.** Supported: `momentum`, `return_lookback`, `sma_distance`, `rsi`, `historical_volatility`, `atr`. Options, futures, cross-asset signals, and earnings-based factors are not yet implemented.
+- **Long-only, daily rebalancing only.** Short selling and intraday rebalancing are not supported.
+- **Universe is curated.** Only symbols in the approved catalog are valid. Arbitrary tickers fail validation.
+- **Real backtesting requires local setup.** LEAN backtests require Docker, the `lean` CLI, and locally cached market data. Cloud execution is not integrated.
+- **No live trading.** There is no broker integration, order management, or paper trading capability.
+- **Walk-forward validation is partial.** OOS date fields exist on every StrategySpec, but the OOS period is not automatically backtested.
+- **Simulated metrics are synthetic.** In simulated mode, metrics are rule-based approximations, not real equity curve computations.
+
+---
+
+## Future Roadmap
+
+The following are planned enhancements, not existing features.
+
+### Research & Signals
+
+- **Richer factor library** — volume-weighted momentum, price acceleration, earnings surprise, short interest ratio
+- **Additional strategy families** — carry trades, pairs trading, statistical arbitrage, volatility targeting
+- **Options strategies** — covered calls, protective puts, delta-neutral overlays
+- **Futures and crypto support** — extending the LEAN generator to commodity and digital asset universes
+- **Macro signals** — yield curve, credit spreads, economic surprise indices as regime filters
+- **Alternative data** — sentiment, flow, satellite, and web scraping signals
+
+### Optimization
+
+- **Bayesian optimization** — GP-based search over factor parameter space rather than discrete angle rotation
+- **Evolutionary strategy search** — genetic algorithms operating on the ResearchCandidate schema
+- **Monte Carlo robustness testing** — assess parameter sensitivity and regime dependency before promotion
+- **Parameter sensitivity analysis** — identify which factor parameters the Sharpe ratio is most sensitive to
+
+### Portfolio Construction
+
+- **Multi-strategy portfolios** — combine validated strategies with correlation-aware allocation
+- **Risk budgeting** — allocate by marginal contribution to portfolio volatility
+- **Hierarchical risk parity** — cluster strategies by behavior, apply HRP allocation
+- **Kelly sizing** — fractional Kelly position sizing when trade-level statistics are available
+
+### Validation
+
+- **Full walk-forward backtesting** — run the strategy on the OOS period and report combined metrics
+- **Cross-validation** — k-fold time-series cross-validation for more robust performance estimates
+- **Stress testing** — evaluate candidates against historical crisis periods (2008, 2020, 2022)
+- **Regime analysis** — decompose performance by bull/bear, high/low volatility, and trend/mean-reversion regimes
+
+### Infrastructure
+
+- **Distributed campaigns** — run iterations in parallel across worker processes or machines
+- **Cloud execution** — QuantConnect Cloud or AWS Batch integration for scalable LEAN backtesting
+- **Dashboard / UI** — web interface for campaign monitoring, result browsing, and strategy comparison
+- **Live paper trading** — connect validated strategies to a broker sandbox for live monitoring
+- **Scheduling** — periodic re-validation of promoted strategies as new data arrives
+
+### AI Improvements
+
+- **Multiple LLM providers** — OpenAI, Gemini, and local model support alongside Claude
+- **Ensemble generation** — run the same hypothesis through multiple providers and take the best result
+- **Self-critique** — have the LLM evaluate its own generated candidate before the pipeline runs
+- **Persistent research memory** — maintain a long-term knowledge base across campaigns and sessions
+- **Explainable AI reasoning** — surface the LLM's reasoning chain alongside the generated strategy
+
+---
+
+## License
+
+MIT — see `LICENSE` for details.

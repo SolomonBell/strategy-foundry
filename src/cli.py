@@ -951,6 +951,76 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    # strategy-from-edge
+    sfe_p = subparsers.add_parser(
+        "strategy-from-edge",
+        help=(
+            "Translate a user-described trading edge into a ResearchCandidate and run "
+            "the full pipeline: repair → validate → backtest → score → analysis."
+        ),
+    )
+    sfe_p.add_argument(
+        "edge",
+        metavar="EDGE_DESCRIPTION",
+        help=(
+            'Natural language description of your trading edge, e.g. '
+            '"Buy SPY when the 20-day return is positive and RSI is above 50."'
+        ),
+    )
+    sfe_p.add_argument(
+        "--universe",
+        nargs="+",
+        default=["SPY"],
+        metavar="SYMBOL",
+        help="Ticker symbols for the strategy universe (default: SPY)",
+    )
+    sfe_p.add_argument(
+        "--provider",
+        default="mock",
+        choices=["mock", "claude"],
+        help="LLM provider: mock (no API key) or claude (requires ANTHROPIC_API_KEY). Default: mock",
+    )
+    sfe_p.add_argument(
+        "--model",
+        default=_DEFAULT_CLAUDE_MODEL,
+        metavar="MODEL",
+        help=(
+            "Model name when --provider claude is selected "
+            "(default: $ANTHROPIC_MODEL or claude-haiku-4-5-20251001)"
+        ),
+    )
+    sfe_p.add_argument(
+        "--backtest-mode",
+        default="simulated",
+        choices=["simulated", "real"],
+        dest="backtest_mode",
+        help=(
+            "Backtest engine: simulated (fast, synthetic metrics) or real "
+            "(requires lean CLI + Docker). Default: simulated"
+        ),
+    )
+    sfe_p.add_argument(
+        "--store-dir",
+        default="data/research_execution_results",
+        metavar="DIR",
+        dest="store_dir",
+        help="Directory for persisting results (default: data/research_execution_results)",
+    )
+    sfe_p.add_argument(
+        "--start-date",
+        default=None,
+        metavar="YYYY-MM-DD",
+        dest="start_date",
+        help="Evaluation start date (stored as run metadata)",
+    )
+    sfe_p.add_argument(
+        "--end-date",
+        default=None,
+        metavar="YYYY-MM-DD",
+        dest="end_date",
+        help="Evaluation end date (stored as run metadata)",
+    )
+
     # help (explicit subcommand — same as --help but friendlier)
     subparsers.add_parser("help", help="Show this help message and exit")
 
@@ -3075,6 +3145,115 @@ def cmd_research_demo(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# strategy-from-edge
+# ---------------------------------------------------------------------------
+
+
+def cmd_strategy_from_edge(args: argparse.Namespace) -> int:
+    """Translate a user-described trading edge through the full research pipeline."""
+    from src.llm.prompt_builder import build_strategy_from_edge_hypothesis
+
+    universe = _resolve_cli_universe(args.universe)
+    if not universe:
+        print("Error: --universe must contain at least one symbol.", file=sys.stderr)
+        return 1
+
+    try:
+        runner = _build_research_demo_runner(args)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    wrapped_hypothesis = build_strategy_from_edge_hypothesis(args.edge)
+
+    metadata: dict = {"workflow": "strategy-from-edge", "original_edge": args.edge}
+    if getattr(args, "start_date", None):
+        metadata["start_date"] = args.start_date
+    if getattr(args, "end_date", None):
+        metadata["end_date"] = args.end_date
+
+    result = runner.run(
+        hypothesis=wrapped_hypothesis,
+        universe=universe,
+        metadata=metadata,
+    )
+
+    store_path = Path(args.store_dir) / f"{result.id}.json"
+
+    # Header
+    edge_display = args.edge[:80] + ("..." if len(args.edge) > 80 else "")
+    print("Strategy from Edge")
+    print()
+    print(f"Edge:        {edge_display}")
+    print(f"Universe:    {', '.join(universe)}")
+    print(f"Provider:    {args.provider}")
+    print(f"Run ID:      {result.id}")
+    print()
+
+    # Candidate and strategy spec
+    spec = result.pipeline_run.result.strategy_spec
+    candidate = result.pipeline_run.result.research_candidate
+
+    if candidate is not None:
+        print(f"Candidate:   {candidate.name}")
+    if spec is not None:
+        print(f"Strategy:    {spec.name}")
+        print(f"Spec ID:     {spec.hypothesis_id}")
+
+    # Backtest metrics
+    if result.execution_result is not None:
+        status_label = result.execution_result.status.value.upper()
+        print(f"Backtest:    {status_label}")
+        metrics = result.execution_result.metrics or {}
+
+        sharpe = metrics.get("sharpe_ratio")
+        cagr = metrics.get("cagr_pct")
+        drawdown = metrics.get("max_drawdown_pct")
+        win_rate = metrics.get("win_rate_pct")
+
+        if sharpe is not None:
+            print(f"Sharpe:      {sharpe:.4f}")
+        if cagr is not None:
+            print(f"CAGR:        {cagr:.2f}%")
+        if drawdown is not None:
+            print(f"Max DD:      {drawdown:.2f}%")
+        if win_rate is not None:
+            print(f"Win Rate:    {win_rate:.1f}%")
+    else:
+        print("Backtest:    NOT RUN")
+
+    # Score
+    if result.score_result is not None:
+        pass_label = "PASS" if result.score_result.passed else "FAIL"
+        print(f"Score:       {result.score_result.score:.1f} / 100  [{pass_label}]")
+
+    # Analysis
+    if result.analysis_report is not None:
+        print(f"Assessment:  {result.analysis_report.overall_assessment.upper()}")
+        summary = result.analysis_report.executive_summary
+        if summary:
+            short = summary[:150] + ("..." if len(summary) > 150 else "")
+            print(f"Analysis:    {short}")
+
+    print()
+    print(f"Saved:       {store_path}")
+
+    if result.errors:
+        print()
+        print(f"Errors ({len(result.errors)}):")
+        for err in result.errors:
+            print(f"  • {err}", file=sys.stderr)
+
+    if result.warnings:
+        print()
+        print(f"Warnings ({len(result.warnings)}):")
+        for warn in result.warnings:
+            print(f"  • {warn}")
+
+    return 0 if result.valid else 1
+
+
+# ---------------------------------------------------------------------------
 # research-campaign
 # ---------------------------------------------------------------------------
 
@@ -3283,6 +3462,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_inspect_ai_batch(args)
     if args.command == "research-demo":
         return cmd_research_demo(args)
+    if args.command == "strategy-from-edge":
+        return cmd_strategy_from_edge(args)
     if args.command == "research-campaign":
         return cmd_research_campaign(args)
     if args.command == "env-check":
