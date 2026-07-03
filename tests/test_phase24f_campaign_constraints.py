@@ -380,7 +380,7 @@ class _FixedPipelineRunner:
 
 
 class _NullScoreProvider:
-    def score(self, execution_result):
+    def score(self, execution_result, **_kwargs):
         from src.scoring.score_engine import ScoringResult
         return ScoringResult(
             score=50.0,

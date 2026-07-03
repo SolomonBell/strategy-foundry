@@ -151,12 +151,16 @@ class ResearchExecutionService:
         score_provider: ScoreProvider,
         analysis_provider: AnalysisProvider,
         campaign_constraints: CampaignConstraints | None = None,
+        cache_dir: str = "data/cache",
+        benchmark_symbol: str = "SPY",
     ) -> None:
         self._pipeline_runner = pipeline_runner
         self._backtest_runner = backtest_runner
         self._score_provider = score_provider
         self._analysis_provider = analysis_provider
         self._campaign_constraints = campaign_constraints
+        self._cache_dir = cache_dir
+        self._benchmark_symbol = benchmark_symbol
 
     def execute(
         self,
@@ -343,9 +347,25 @@ class ResearchExecutionService:
                 warnings=warnings,
             )
 
-        # Stage 3 — scoring
+        # Stage 3 — scoring with auto-computed benchmark return from cache.
+        # The ScoreProvider ABC accepts benchmark_symbol / benchmark_return_pct
+        # kwargs; DefaultScoreProvider and all production implementations pass
+        # them through to ScoringEngine.score().
+        benchmark_return_pct: float | None = None
+        if strategy_spec is not None and self._cache_dir:
+            from src.scoring.score_engine import compute_benchmark_return
+            benchmark_return_pct = compute_benchmark_return(
+                self._benchmark_symbol,
+                self._cache_dir,
+                strategy_spec.in_sample_start,
+                strategy_spec.in_sample_end,
+            )
         try:
-            score_result = self._score_provider.score(execution_result)
+            score_result = self._score_provider.score(
+                execution_result,
+                benchmark_symbol=self._benchmark_symbol,
+                benchmark_return_pct=benchmark_return_pct,
+            )
         except Exception as exc:
             return ResearchExecutionResult(
                 pipeline_run=pipeline_run,

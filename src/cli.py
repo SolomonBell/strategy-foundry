@@ -2600,6 +2600,7 @@ def _build_research_execution_service(args: argparse.Namespace):
 
     benchmark_symbol = getattr(args, "benchmark_symbol", None)
     benchmark_return = getattr(args, "benchmark_return", None)
+    cache_dir = getattr(args, "cache_dir", "data/cache") or "data/cache"
 
     pipeline_runner = _build_research_pipeline_runner(args)
     backtest_runner = _build_ai_backtest_runner(args.backtest_mode, args)
@@ -2615,6 +2616,9 @@ def _build_research_execution_service(args: argparse.Namespace):
         ),
         analysis_provider=AnalysisAgent(),
         campaign_constraints=campaign_constraints,
+        cache_dir=cache_dir,
+        # Default to SPY for cache lookup; override when user explicitly sets a symbol.
+        benchmark_symbol=benchmark_symbol or "SPY",
     )
 
 

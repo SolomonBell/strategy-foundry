@@ -1,6 +1,6 @@
 """Deterministic research angle rotation for campaign prompt diversity.
 
-Defines 10 research angles that ResearchCampaignRunner cycles through across
+Defines 13 research angles that ResearchCampaignRunner cycles through across
 iterations.  Each angle steers Claude toward a distinct strategy style,
 improving the diversity of candidates produced by a multi-iteration campaign.
 
@@ -8,8 +8,9 @@ No randomness.  No LLM calls.  No I/O.  Pure string/data utilities.
 
 Public API:
     ResearchAngle                          — Immutable angle name + description pair.
-    RESEARCH_ANGLES                        — Ordered tuple of all 10 defined angles.
+    RESEARCH_ANGLES                        — Ordered tuple of all 13 defined angles.
     get_angle(i)                           — Return the angle for iteration index i (cyclic).
+    get_diverse_angle(i, failed_names)     — Return an angle not in the failed set.
     build_iteration_prompt(original, i)    — Expand the campaign prompt for one iteration.
     build_knowledge_section(entries, max)  — Format prior findings for prompt injection.
     build_iteration_prompt_with_knowledge  — Angle-expanded prompt with knowledge section.
@@ -130,6 +131,36 @@ RESEARCH_ANGLES: tuple[ResearchAngle, ...] = (
             "enough trades to reliably estimate edge."
         ),
     ),
+    ResearchAngle(
+        name="rsi-mean-reversion",
+        description=(
+            "Design a pure RSI-based mean-reversion strategy. Enter long when RSI drops "
+            "below 35 (oversold) and exit when RSI recovers above 55. Do NOT include a "
+            "momentum or return_lookback factor. Use a 14-day RSI lookback. Mean reversion "
+            "captures a completely different risk premium than trend-following and can "
+            "produce uncorrelated, high-Sharpe returns."
+        ),
+    ),
+    ResearchAngle(
+        name="cross-asset-confirmation",
+        description=(
+            "Design a strategy that uses signals from at least two different asset types "
+            "in the universe (e.g. equity + bond ETFs). Require cross-asset confirmation: "
+            "enter equities only when the bond trend is favorable (or vice versa). This "
+            "regime filter based on inter-asset relationships reduces false signals and "
+            "improves risk-adjusted returns during market stress."
+        ),
+    ),
+    ResearchAngle(
+        name="regime-switching-drawdown",
+        description=(
+            "Design a regime-switching strategy that uses drawdown as a regime indicator. "
+            "When the portfolio drawdown from its peak exceeds 10%, reduce exposure or "
+            "move to cash (allow_cash=True). Re-enter when the trend recovers. This "
+            "dynamic cutoff prevents riding losing positions and keeps maximum drawdown "
+            "below 15%."
+        ),
+    ),
 )
 
 
@@ -155,6 +186,34 @@ def get_angle(iteration_index: int) -> ResearchAngle:
         The ResearchAngle at position ``iteration_index % len(RESEARCH_ANGLES)``.
     """
     return RESEARCH_ANGLES[iteration_index % len(RESEARCH_ANGLES)]
+
+
+def get_diverse_angle(
+    iteration_index: int,
+    failed_angle_names: list[str],
+) -> ResearchAngle:
+    """Return an angle that has not previously failed, preferring unused ones.
+
+    Cycles through ``RESEARCH_ANGLES`` starting at *iteration_index* and
+    returns the first angle whose name is NOT in *failed_angle_names*.  When
+    every angle has failed (unlikely in a short campaign), falls back to the
+    normal cyclic behaviour so the campaign never stalls.
+
+    Args:
+        iteration_index:    Zero-based iteration counter.
+        failed_angle_names: Names of angles that produced hard failures so far.
+
+    Returns:
+        A ResearchAngle not in *failed_angle_names*, or the cyclically
+        determined angle when all angles have been exhausted.
+    """
+    n = len(RESEARCH_ANGLES)
+    for offset in range(n):
+        candidate = RESEARCH_ANGLES[(iteration_index + offset) % n]
+        if candidate.name not in failed_angle_names:
+            return candidate
+    # All angles have failed — cycle normally rather than stalling.
+    return RESEARCH_ANGLES[iteration_index % n]
 
 
 def build_iteration_prompt(original_prompt: str, iteration_index: int) -> str:
@@ -278,11 +337,13 @@ class IterationLesson:
     failure_reasons: list[str] = field(default_factory=list)
     weaknesses: list[str] = field(default_factory=list)
     suggested_improvements: list[str] = field(default_factory=list)
+    research_angle: str = ""  # angle name used for this iteration (for family tracking)
 
 
 def extract_iteration_lesson(
     result: "ResearchExecutionResult",
     iteration_index: int,
+    angle_name: str = "",
 ) -> "IterationLesson | None":
     """Extract a lesson from a completed or failed iteration result.
 
@@ -351,6 +412,7 @@ def extract_iteration_lesson(
         failure_reasons=failure_reasons,
         weaknesses=weaknesses,
         suggested_improvements=suggested_improvements,
+        research_angle=angle_name,
     )
 
 

@@ -126,6 +126,7 @@ class AnalysisAgent:
         executive_summary = self._executive_summary(
             strategy_name, overall_assessment, score, cagr_pct, sharpe,
             drawdown_pct, excess_return, outperformed, benchmark_symbol,
+            strategy_spec=strategy_spec,
         )
 
         supporting_metrics: dict[str, Any] = {
@@ -140,7 +141,21 @@ class AnalysisAgent:
             "excess_return_pct": excess_return,
             "outperformed_benchmark": outperformed,
             "metric_scores": dict(scoring_result.metric_scores),
+            # In-sample / out-of-sample date ranges from StrategySpec (when available).
+            # Populated so downstream tooling can identify what period was tested and
+            # what period remains to be validated out-of-sample.
+            "in_sample_start": None,
+            "in_sample_end": None,
+            "out_of_sample_start": None,
+            "out_of_sample_end": None,
+            "oos_sharpe": None,   # reserved for future OOS backtest
+            "oos_score": None,    # reserved for future OOS backtest
         }
+        if strategy_spec is not None:
+            supporting_metrics["in_sample_start"] = strategy_spec.in_sample_start.isoformat()
+            supporting_metrics["in_sample_end"] = strategy_spec.in_sample_end.isoformat()
+            supporting_metrics["out_of_sample_start"] = strategy_spec.out_of_sample_start.isoformat()
+            supporting_metrics["out_of_sample_end"] = strategy_spec.out_of_sample_end.isoformat()
 
         return AnalysisReport(
             strategy_name=strategy_name,
@@ -447,6 +462,7 @@ class AnalysisAgent:
         excess_return: float | None,
         outperformed: bool | None,
         benchmark_symbol: str,
+        strategy_spec: "StrategySpec | None" = None,
     ) -> str:
         assessment_sentences = {
             "strong":     f"{strategy_name} is a strong candidate with a score of {score:.0f}/100.",
@@ -475,4 +491,13 @@ class AnalysisAgent:
         else:
             s3 = "No benchmark comparison was available."
 
-        return f"{s1} {s2} {s3}"
+        # Append OOS period note when strategy spec provides date ranges.
+        oos_note = ""
+        if strategy_spec is not None:
+            oos_note = (
+                f" Evaluated in-sample through {strategy_spec.in_sample_end}; "
+                f"out-of-sample period {strategy_spec.out_of_sample_start} to "
+                f"{strategy_spec.out_of_sample_end} is pending validation."
+            )
+
+        return f"{s1} {s2} {s3}{oos_note}"

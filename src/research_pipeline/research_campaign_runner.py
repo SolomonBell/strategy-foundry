@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 from src.research_pipeline.campaign_prompt_angles import (
     build_iteration_prompt_with_lessons,
     extract_iteration_lesson,
-    get_angle,
+    get_diverse_angle,
 )
 
 if TYPE_CHECKING:
@@ -205,9 +205,11 @@ class ResearchCampaignRunner:
         # Extracted from every iteration (success and failure) so the next
         # iteration can learn from all prior outcomes.
         prior_lessons: list[Any] = []
+        # Angle names that produced hard failures — used to diversify away from them.
+        failed_angle_names: list[str] = []
 
         for i in range(iterations):
-            angle = get_angle(i)
+            angle = get_diverse_angle(i, failed_angle_names)
             # Select which entries are fed into this iteration's prompt.
             knowledge_used = (
                 campaign_knowledge[-self._max_knowledge_entries:]
@@ -241,6 +243,9 @@ class ResearchCampaignRunner:
 
             if not result.valid:
                 accumulated_errors.extend(result.errors)
+                # Discourage this angle in future iterations when it hard-failed.
+                if angle.name not in failed_angle_names:
+                    failed_angle_names.append(angle.name)
             else:
                 successful.append(result)
 
@@ -253,7 +258,7 @@ class ResearchCampaignRunner:
                         accumulated_warnings.append(f"knowledge extraction failed: {exc}")
 
             # Extract a lesson from this iteration for future prompts.
-            lesson = extract_iteration_lesson(result, i)
+            lesson = extract_iteration_lesson(result, i, angle_name=angle.name)
             if lesson is not None:
                 prior_lessons.append(lesson)
 

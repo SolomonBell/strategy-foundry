@@ -101,8 +101,10 @@ class _FakeDemoRunner:
 
 
 class TestResearchAngles:
-    def test_exactly_ten_angles_defined(self):
-        assert len(RESEARCH_ANGLES) == 10
+    def test_at_least_ten_angles_defined(self):
+        # Phase 25D added RSI mean reversion, cross-asset confirmation,
+        # and regime-switching angles — total is now 13 (and may grow).
+        assert len(RESEARCH_ANGLES) >= 13
 
     def test_all_angles_are_research_angle_instances(self):
         assert all(isinstance(a, ResearchAngle) for a in RESEARCH_ANGLES)
@@ -110,8 +112,16 @@ class TestResearchAngles:
     def test_first_angle_is_high_sharpe_trend(self):
         assert RESEARCH_ANGLES[0].name == "high-sharpe-trend"
 
-    def test_last_angle_is_higher_trade_count(self):
+    def test_angle_index_9_is_higher_trade_count(self):
+        # "higher-trade-count" is the 10th angle (index 9) — unchanged from Phase 22A.
         assert RESEARCH_ANGLES[9].name == "higher-trade-count"
+
+    def test_new_phase25d_angles_present(self):
+        # Phase 25D additions.
+        names = {a.name for a in RESEARCH_ANGLES}
+        assert "rsi-mean-reversion" in names
+        assert "cross-asset-confirmation" in names
+        assert "regime-switching-drawdown" in names
 
     def test_all_angle_names_are_unique(self):
         names = [a.name for a in RESEARCH_ANGLES]
@@ -123,24 +133,28 @@ class TestResearchAngles:
     def test_get_angle_index_0_returns_first_angle(self):
         assert get_angle(0) is RESEARCH_ANGLES[0]
 
-    def test_get_angle_index_9_returns_last_angle(self):
+    def test_get_angle_index_9_returns_tenth_angle(self):
         assert get_angle(9) is RESEARCH_ANGLES[9]
 
-    def test_get_angle_index_10_cycles_to_first(self):
-        assert get_angle(10) is get_angle(0)
+    def test_get_angle_cycles_at_len(self):
+        n = len(RESEARCH_ANGLES)
+        assert get_angle(n) is get_angle(0)
 
-    def test_get_angle_index_11_cycles_to_second(self):
-        assert get_angle(11) is get_angle(1)
+    def test_get_angle_cycles_at_len_plus_one(self):
+        n = len(RESEARCH_ANGLES)
+        assert get_angle(n + 1) is get_angle(1)
 
-    def test_get_angle_index_20_cycles_correctly(self):
-        assert get_angle(20) is get_angle(0)
+    def test_get_angle_index_multiple_of_len_cycles_to_first(self):
+        n = len(RESEARCH_ANGLES)
+        assert get_angle(2 * n) is get_angle(0)
 
     def test_get_angle_is_deterministic(self):
         for i in range(30):
             assert get_angle(i) is get_angle(i)
 
-    def test_first_ten_iterations_use_all_ten_angles(self):
-        angle_names = {get_angle(i).name for i in range(10)}
+    def test_all_iterations_cover_all_angles(self):
+        n = len(RESEARCH_ANGLES)
+        angle_names = {get_angle(i).name for i in range(n)}
         expected = {a.name for a in RESEARCH_ANGLES}
         assert angle_names == expected
 
@@ -207,12 +221,13 @@ class TestBuildIterationPrompt:
         original = "Find a robust strategy"
         assert build_iteration_prompt(original, 3) == build_iteration_prompt(original, 3)
 
-    def test_index_10_produces_same_as_index_0(self):
+    def test_index_n_produces_same_angle_as_index_0(self):
+        # Cycle length equals the number of angles; index n wraps to index 0.
+        n = len(RESEARCH_ANGLES)
         p0 = build_iteration_prompt("test", 0)
-        p10 = build_iteration_prompt("test", 10)
-        # Same angle, same iteration number offset — but iteration numbers differ.
-        # The angle name/description should match; check via angle content.
-        assert get_angle(0).name in p0 and get_angle(0).name in p10
+        pn = build_iteration_prompt("test", n)
+        # Same angle — both prompts should contain the first angle's name.
+        assert get_angle(0).name in p0 and get_angle(0).name in pn
 
 
 # ---------------------------------------------------------------------------
@@ -241,16 +256,17 @@ class TestCampaignRunnerDiversity:
         prompts = [call[0] for call in fake.calls]
         assert len(set(prompts)) == 10
 
-    def test_eleven_iterations_cycle_first_angle_again(self):
-        results = [_make_execution_result() for _ in range(11)]
+    def test_n_plus_one_iterations_cycle_first_angle_again(self):
+        # Cycle length equals number of angles; iteration n uses the same angle as 0.
+        n = len(RESEARCH_ANGLES)
+        results = [_make_execution_result() for _ in range(n + 1)]
         fake = _FakeDemoRunner(results)
         campaign = ResearchCampaignRunner(demo_runner=fake)
-        campaign.run_campaign("test", iterations=11)
-        # Iteration 0 and iteration 10 should have the same angle name.
+        campaign.run_campaign("test", iterations=n + 1)
         prompt_0 = fake.calls[0][0]
-        prompt_10 = fake.calls[10][0]
+        prompt_n = fake.calls[n][0]
         assert get_angle(0).name in prompt_0
-        assert get_angle(0).name in prompt_10
+        assert get_angle(0).name in prompt_n
 
     def test_metadata_is_sent_for_each_iteration(self):
         fake = _FakeDemoRunner([_make_execution_result(), _make_execution_result()])

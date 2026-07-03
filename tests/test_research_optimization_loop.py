@@ -288,7 +288,7 @@ class _FakeScoreProvider:
         self._result = result
         self.calls: list[Any] = []
 
-    def score(self, execution_result: Any) -> ScoringResult:
+    def score(self, execution_result: Any, **_kwargs: Any) -> ScoringResult:
         self.calls.append(execution_result)
         return self._result
 
