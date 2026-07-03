@@ -146,6 +146,15 @@ _CANNED: dict[str, dict] = {
             "allow_partial_fills": True,
             "minimum_holding_days": 1,
         },
+        "universe_model": {
+            "name": "spy-universe",
+            "description": "Single-symbol universe: SPY.",
+            "universe_type": "single_symbol",
+            "symbols": ["SPY"],
+            "benchmark": "SPY",
+            "selection_rules": {},
+            "tags": ["mock", "large-cap"],
+        },
     },
     "result_critique": {
         "critique": (

@@ -33,6 +33,7 @@ from src.portfolio.model import PortfolioWeightingMethod
 from src.quant.adapter import QuantDSLToStrategySpecAdapter
 from src.quant.dsl import QuantFactor, QuantFactorType, QuantStrategyDSL
 from src.research_candidate.model import ResearchCandidate, ResearchCandidateValidator
+from src.universe.model import UniverseModel
 
 
 # ---------------------------------------------------------------------------
@@ -56,6 +57,39 @@ _EXEC_FREQ_TO_REBALANCE: dict[ExecutionFrequency, str] = {
 _UNSUPPORTED_ALPHA_TYPES: frozenset[AlphaFactorType] = frozenset(
     AlphaFactorType
 ) - frozenset(_ALPHA_TO_QUANT_TYPE)
+
+_DEFAULT_UNIVERSE: list[str] = ["SPY"]
+_DEFAULT_BENCHMARK: str = "SPY"
+
+
+def _resolve_universe(candidate: ResearchCandidate) -> list[str]:
+    """Resolve the universe symbols in priority order.
+
+    1. candidate.universe_model.symbols  (Phase 23C — preferred)
+    2. candidate.portfolio_model.universe (legacy PortfolioModel field)
+    3. ["SPY"]                            (final fallback)
+    """
+    um: UniverseModel | None = candidate.universe_model
+    if um is not None and um.symbols:
+        return list(um.symbols)
+    pm_universe = candidate.portfolio_model.universe
+    if pm_universe:
+        return list(pm_universe)
+    return list(_DEFAULT_UNIVERSE)
+
+
+def _resolve_benchmark(candidate: ResearchCandidate) -> str:
+    """Resolve the benchmark in priority order.
+
+    1. candidate.universe_model.benchmark (Phase 23C — preferred)
+    2. First symbol of resolved universe
+    3. "SPY"
+    """
+    um: UniverseModel | None = candidate.universe_model
+    if um is not None and um.benchmark:
+        return um.benchmark
+    universe = _resolve_universe(candidate)
+    return universe[0] if universe else _DEFAULT_BENCHMARK
 
 
 # ---------------------------------------------------------------------------
@@ -146,14 +180,14 @@ class ResearchCandidateToQuantDSLAdapter:
         return QuantStrategyDSL(
             name=candidate.name,
             description=candidate.description,
-            universe=candidate.portfolio_model.universe or ["SPY"],
+            universe=_resolve_universe(candidate),
             factors=quant_factors,
             entry_threshold=alpha.entry_threshold,
             exit_threshold=alpha.exit_threshold,
             max_position_pct=candidate.portfolio_model.constraints.max_position_pct,
             rebalance_frequency=rebalance_frequency,
             holding_period_days=candidate.execution_model.minimum_holding_days,
-            benchmark="SPY",
+            benchmark=_resolve_benchmark(candidate),
         )
 
 

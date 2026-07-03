@@ -33,6 +33,7 @@ from src.alpha.model import AlphaModel, AlphaModelValidator
 from src.execution.model import ExecutionModel, ExecutionModelValidator
 from src.portfolio.model import PortfolioModel, PortfolioModelValidator
 from src.risk.model import RiskModel, RiskModelValidator
+from src.universe.model import UniverseModel
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +139,7 @@ class ResearchCandidate:
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     tags: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    universe_model: UniverseModel | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -152,10 +154,16 @@ class ResearchCandidate:
             "status": self.status.value,
             "tags": list(self.tags),
             "notes": list(self.notes),
+            "universe_model": (
+                self.universe_model.to_dict()
+                if self.universe_model is not None
+                else None
+            ),
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ResearchCandidate:
+        um_data = data.get("universe_model")
         return cls(
             id=str(data["id"]),
             name=str(data["name"]),
@@ -168,6 +176,7 @@ class ResearchCandidate:
             status=CandidateStatus(data.get("status", "draft")),
             tags=list(data.get("tags", [])),
             notes=list(data.get("notes", [])),
+            universe_model=UniverseModel.from_dict(um_data) if um_data is not None else None,
         )
 
 
@@ -273,6 +282,13 @@ class ResearchCandidateValidator:
         execution_result = ExecutionModelValidator().validate(candidate.execution_model)
         errors.extend(f"execution model: {e}" for e in execution_result.errors)
         warnings.extend(f"execution model: {w}" for w in execution_result.warnings)
+
+        # Sub-validator: Universe Model (optional field)
+        if candidate.universe_model is not None:
+            universe_errors = candidate.universe_model.validate()
+            errors.extend(f"universe model: {e}" for e in universe_errors)
+            universe_warnings = candidate.universe_model.validate_warnings()
+            warnings.extend(f"universe model: {w}" for w in universe_warnings)
 
         # Top-level warnings
         if not candidate.tags:

@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 
 from src.alpha.model import AlphaFactorType
 from src.research_candidate.model import ResearchCandidate
+from src.universe.model import UniverseModel
 
 
 _MIN_POSITION_PCT_DEFAULT: float = 0.01
@@ -97,6 +98,7 @@ class ResearchCandidateRepairService:
         self._repair_negative_weights(candidate, warnings)
         self._repair_momentum_family(candidate, warnings)
         self._repair_weight_normalization(candidate, warnings)
+        self._repair_universe_model(candidate, warnings)
 
         return ResearchCandidateRepairResult(candidate=candidate, warnings=warnings)
 
@@ -195,4 +197,45 @@ class ResearchCandidateRepairService:
             warnings.append(
                 f"repaired alpha_model: factor weights {original_weights!r} "
                 f"(abs sum {total_abs:.4f}) normalized to sum to 1.0"
+            )
+
+    # ------------------------------------------------------------------
+    # Repair 5: universe_model — normalize symbols and default benchmark
+    # ------------------------------------------------------------------
+
+    def _repair_universe_model(
+        self, candidate: ResearchCandidate, warnings: list[str]
+    ) -> None:
+        """Normalise symbols to uppercase, remove duplicates, default benchmark.
+
+        Only fires when candidate.universe_model is set.  Never repairs an
+        empty symbol list (that is a hard validator error, not a safe repair).
+        """
+        um: UniverseModel | None = candidate.universe_model
+        if um is None:
+            return
+
+        # Normalise to uppercase and deduplicate, preserving order.
+        seen: set[str] = set()
+        normalised: list[str] = []
+        for s in um.symbols:
+            upper = s.strip().upper()
+            if upper and upper not in seen:
+                normalised.append(upper)
+                seen.add(upper)
+
+        if normalised != um.symbols:
+            original = list(um.symbols)
+            um.symbols = normalised
+            warnings.append(
+                f"repaired universe_model: symbols {original!r} "
+                f"→ normalised to {normalised!r}"
+            )
+
+        # Default benchmark to first symbol if missing.
+        if um.benchmark is None and um.symbols:
+            um.benchmark = um.symbols[0]
+            warnings.append(
+                f"repaired universe_model: missing benchmark defaulted "
+                f"to first symbol {um.benchmark!r}"
             )

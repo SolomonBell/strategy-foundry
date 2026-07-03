@@ -207,6 +207,18 @@ class ResearchPipelineService:
         # re-converting to StrategySpec so both the candidate and spec are consistent.
         if candidate_result.candidate is not None and input.universe:
             candidate_result.candidate.portfolio_model.universe = list(input.universe)
+            # Phase 23C: also stamp universe_model so the adapter's priority order
+            # (universe_model > portfolio_model.universe) picks up the user's universe.
+            if candidate_result.candidate.universe_model is not None:
+                um = candidate_result.candidate.universe_model
+                um.symbols = list(input.universe)
+                if input.universe:
+                    um.benchmark = input.universe[0]
+                # If the LLM chose single_symbol but the pipeline overrides to
+                # multiple symbols, promote the type so validation doesn't fire
+                # before the DSL's own single-symbol check can produce its message.
+                if len(input.universe) > 1 and um.universe_type == "single_symbol":
+                    um.universe_type = "manual_list"
 
         if not candidate_result.valid:
             return ResearchPipelineResult(
