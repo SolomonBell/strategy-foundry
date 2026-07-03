@@ -163,11 +163,14 @@ def _make_research_candidate(universe: list[str]):
 
 class TestAdapterUsesPortfolioUniverse:
     def test_adapter_uses_portfolio_model_universe(self):
+        # Phase 23E: DSL v1 only accepts a single symbol; multi-symbol baskets
+        # are narrowed to the benchmark so the DSL validator passes.
+        # The full basket is restored later in ResearchCandidateToStrategySpecAdapter.
         from src.research_candidate.adapter import ResearchCandidateToQuantDSLAdapter
 
         candidate = _make_research_candidate(universe=["SPY", "QQQ"])
         dsl = ResearchCandidateToQuantDSLAdapter().to_quant_dsl(candidate)
-        assert dsl.universe == ["SPY", "QQQ"]
+        assert dsl.universe == ["SPY"]
 
     def test_adapter_defaults_to_spy_when_universe_empty(self):
         from src.research_candidate.adapter import ResearchCandidateToQuantDSLAdapter
@@ -177,11 +180,12 @@ class TestAdapterUsesPortfolioUniverse:
         assert dsl.universe == ["SPY"]
 
     def test_adapter_three_symbol_universe(self):
+        # Phase 23E: multi-symbol basket reduced to benchmark in DSL.
         from src.research_candidate.adapter import ResearchCandidateToQuantDSLAdapter
 
         candidate = _make_research_candidate(universe=["SPY", "QQQ", "IWM"])
         dsl = ResearchCandidateToQuantDSLAdapter().to_quant_dsl(candidate)
-        assert dsl.universe == ["SPY", "QQQ", "IWM"]
+        assert dsl.universe == ["SPY"]
 
     def test_old_candidate_without_universe_falls_back_to_spy(self):
         """Simulate backward compat: a deserialized candidate whose portfolio_model
@@ -247,11 +251,11 @@ class TestResearchPipelineServiceUniversePropagation:
         assert result.strategy_spec.universe == ["QQQ"]
 
     def test_generate_strategy_propagates_multi_universe_to_candidate(self):
-        """Multi-symbol universe reaches candidate even though DSL v1 rejects it.
+        """Multi-symbol universe flows through the pipeline end-to-end (Phase 23E).
 
-        QuantStrategyDSL v1 only supports single-symbol universe, so the
-        pipeline result will be invalid.  The key check is that the candidate's
-        portfolio_model.universe was set to the input value before the failure.
+        Phase 23E: the adapter narrows the DSL to a single benchmark symbol so
+        DSL v1 validation passes, then restores the full basket in StrategySpec.
+        The pipeline now succeeds for approved multi-symbol baskets.
         """
         from src.llm.contracts import StrategyGenerationInput
 
@@ -259,13 +263,13 @@ class TestResearchPipelineServiceUniversePropagation:
         inp = StrategyGenerationInput(hypothesis="test", universe=["SPY", "QQQ"])
         result = service.generate_strategy(inp)
 
-        # Pipeline fails at DSL v1 validation — that is expected for multi-symbol.
-        assert not result.valid
-        # The error must mention DSL constraints, NOT a hardcoded-SPY smell.
-        assert any("single-symbol" in e or "DSL" in e for e in result.errors)
-        # The candidate was generated with the correct universe before the DSL step.
+        # Pipeline succeeds — DSL v1 no longer blocks multi-symbol baskets.
+        assert result.valid, f"pipeline failed: {result.errors}"
+        # The candidate carries the full input universe.
         assert result.research_candidate is not None
         assert result.research_candidate.portfolio_model.universe == ["SPY", "QQQ"]
+        # StrategySpec also has the full basket (restored after DSL step).
+        assert set(result.strategy_spec.universe) == {"SPY", "QQQ"}
 
     def test_generate_strategy_default_spy_universe(self):
         """When input universe is ["SPY"], the mock pipeline succeeds end-to-end."""

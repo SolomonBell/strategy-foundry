@@ -3063,6 +3063,23 @@ def cmd_research_demo(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_cli_universe(tokens: list[str]) -> list[str]:
+    """Expand a single basket name to its symbols; otherwise pass tokens through.
+
+    If *tokens* contains exactly one string that matches a catalog basket name
+    (case-insensitive), return the basket's symbol list.  Otherwise return the
+    cleaned token list unchanged.
+    """
+    clean = [t.strip() for t in tokens if t.strip()]
+    if len(clean) == 1:
+        from src.universe.catalog import _CATALOG  # noqa: PLC0415
+
+        lower = clean[0].lower()
+        if lower in _CATALOG:
+            return list(_CATALOG[lower].symbols)
+    return [s.upper() for s in clean]
+
+
 def _build_research_campaign_runner(args: argparse.Namespace):
     """Build ResearchCampaignRunner from CLI args.  Monkeypatchable for testing."""
     import argparse as _ap
@@ -3085,7 +3102,7 @@ def _build_research_campaign_runner(args: argparse.Namespace):
         else None
     )
 
-    universe = [s.strip() for s in args.universe if s.strip()]
+    universe = _resolve_cli_universe(args.universe)
     top_k = getattr(args, "top_k", 5)
 
     return ResearchCampaignRunner(
@@ -3100,7 +3117,7 @@ def cmd_research_campaign(args: argparse.Namespace) -> int:
     """Run an autonomous research campaign and persist the campaign summary."""
     from src.research_pipeline.research_campaign_store import ResearchCampaignStore
 
-    universe = [s.strip() for s in args.universe if s.strip()]
+    universe = _resolve_cli_universe(args.universe)
     if not universe:
         print("Error: --universe must contain at least one symbol.", file=sys.stderr)
         return 1

@@ -177,10 +177,13 @@ class ResearchCandidateToQuantDSLAdapter:
         rebalance_frequency = _EXEC_FREQ_TO_REBALANCE[freq]
 
         # Step 4 — build QuantStrategyDSL.
+        # DSL v1 only accepts single-symbol universes; use benchmark for multi-symbol baskets.
+        resolved = _resolve_universe(candidate)
+        dsl_universe = [_resolve_benchmark(candidate)] if len(resolved) > 1 else resolved
         return QuantStrategyDSL(
             name=candidate.name,
             description=candidate.description,
-            universe=_resolve_universe(candidate),
+            universe=dsl_universe,
             factors=quant_factors,
             entry_threshold=alpha.entry_threshold,
             exit_threshold=alpha.exit_threshold,
@@ -273,4 +276,9 @@ class ResearchCandidateToStrategySpecAdapter:
         dsl = self._candidate_to_quant.to_quant_dsl(candidate)
         spec = self._quant_to_spec.to_strategy_spec(dsl)
         spec.position_sizing_model = _make_sizing_model(candidate)
+        # Restore the full basket universe that was narrowed to benchmark for DSL v1 compat.
+        full_universe = _resolve_universe(candidate)
+        if len(full_universe) > 1:
+            spec.universe = full_universe
+            spec.benchmark = _resolve_benchmark(candidate)
         return spec
