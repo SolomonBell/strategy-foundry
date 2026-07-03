@@ -21,7 +21,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from src.research_pipeline.campaign_prompt_angles import build_iteration_prompt, get_angle
+from src.research_pipeline.campaign_prompt_angles import (
+    build_iteration_prompt_with_knowledge,
+    get_angle,
+)
 
 if TYPE_CHECKING:
     from src.research_pipeline.research_demo_runner import ResearchDemoRunner
@@ -149,11 +152,13 @@ class ResearchCampaignRunner:
         knowledge_store: ResearchKnowledgeStore | None = None,
         universe: list[str] | None = None,
         top_k: int = 5,
+        max_knowledge_entries: int = 5,
     ) -> None:
         self._demo_runner = demo_runner
         self._knowledge_store = knowledge_store
         self._universe = universe if universe is not None else ["SPY"]
         self._top_k = top_k
+        self._max_knowledge_entries = max_knowledge_entries
         # Pre-build extractor; it is stateless so one instance per runner is fine.
         if knowledge_store is not None:
             from src.research_knowledge.knowledge_extractor import ResearchKnowledgeExtractor
@@ -193,13 +198,28 @@ class ResearchCampaignRunner:
         successful: list[ResearchExecutionResult] = []
         accumulated_errors: list[str] = []
         accumulated_warnings: list[str] = []
+        # Knowledge entries accumulated during THIS campaign (oldest-first).
+        campaign_knowledge: list[Any] = []
 
         for i in range(iterations):
             angle = get_angle(i)
-            expanded_prompt = build_iteration_prompt(prompt, i)
+            # Select which entries are fed into this iteration's prompt.
+            # Newest-first selection: take the last max_knowledge_entries from the list
+            # (most recent), then pass the full accumulated list and let
+            # build_iteration_prompt_with_knowledge handle ordering internally.
+            knowledge_used = (
+                campaign_knowledge[-self._max_knowledge_entries:]
+                if campaign_knowledge
+                else []
+            )
+            expanded_prompt = build_iteration_prompt_with_knowledge(
+                prompt, i, campaign_knowledge, self._max_knowledge_entries
+            )
             iteration_metadata: dict[str, Any] = {
                 "research_angle": angle.name,
                 "iteration_index": i,
+                "knowledge_entry_ids_used": [e.id for e in knowledge_used],
+                "knowledge_entry_count_used": len(knowledge_used),
             }
             try:
                 result = self._demo_runner.run(
@@ -224,6 +244,7 @@ class ResearchCampaignRunner:
                 try:
                     entry = self._extractor.extract(result)
                     self._knowledge_store.save(entry)
+                    campaign_knowledge.append(entry)
                 except Exception as exc:  # noqa: BLE001
                     accumulated_warnings.append(f"knowledge extraction failed: {exc}")
 

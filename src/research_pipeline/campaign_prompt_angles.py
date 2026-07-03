@@ -7,10 +7,12 @@ improving the diversity of candidates produced by a multi-iteration campaign.
 No randomness.  No LLM calls.  No I/O.  Pure string/data utilities.
 
 Public API:
-    ResearchAngle         — Immutable angle name + description pair.
-    RESEARCH_ANGLES       — Ordered tuple of all 10 defined angles.
-    get_angle(i)          — Return the angle for iteration index i (cyclic).
-    build_iteration_prompt(original, i) — Expand the campaign prompt for one iteration.
+    ResearchAngle                          — Immutable angle name + description pair.
+    RESEARCH_ANGLES                        — Ordered tuple of all 10 defined angles.
+    get_angle(i)                           — Return the angle for iteration index i (cyclic).
+    build_iteration_prompt(original, i)    — Expand the campaign prompt for one iteration.
+    build_knowledge_section(entries, max)  — Format prior findings for prompt injection.
+    build_iteration_prompt_with_knowledge  — Angle-expanded prompt with knowledge section.
 """
 
 from __future__ import annotations
@@ -171,3 +173,62 @@ def build_iteration_prompt(original_prompt: str, iteration_index: int) -> str:
         f"\n"
         f"{_DIVERSITY_CONSTRAINTS}"
     )
+
+
+def build_knowledge_section(entries: list, max_entries: int = 5) -> str:
+    """Format a list of ResearchKnowledgeEntry objects as a prompt-ready section.
+
+    Entries are presented newest-first (highest created_at first) and capped at
+    *max_entries*.  Returns an empty string when *entries* is empty so callers
+    can test truthiness before appending.
+
+    Args:
+        entries:     ResearchKnowledgeEntry objects accumulated so far.
+                     Expected to be in oldest-first order (append order).
+        max_entries: Maximum number of entries to include.
+
+    Returns:
+        Multi-line string ready for injection into an iteration prompt, or ""
+        when there are no entries.
+    """
+    if not entries:
+        return ""
+    # Reverse so newest entries appear first; then cap at max_entries.
+    selected = list(reversed(entries))[:max_entries]
+    lines: list[str] = ["Previous Campaign Findings:"]
+    for i, e in enumerate(selected, 1):
+        lines.append(f"{i}. Title: {e.title}")
+        lines.append(f"   Summary: {e.summary}")
+        lines.append(f"   Confidence: {e.confidence:.2f}")
+        if e.tags:
+            lines.append(f"   Tags: {', '.join(e.tags)}")
+    return "\n".join(lines)
+
+
+def build_iteration_prompt_with_knowledge(
+    original_prompt: str,
+    iteration_index: int,
+    knowledge_entries: list,
+    max_knowledge_entries: int = 5,
+) -> str:
+    """Build a diversity-enhanced, knowledge-aware prompt for one campaign iteration.
+
+    Extends ``build_iteration_prompt`` by appending a knowledge section derived
+    from *knowledge_entries* when entries are available.  The knowledge section
+    is placed after the diversity constraints so angle guidance is read first.
+
+    Args:
+        original_prompt:       The campaign-level prompt supplied by the user.
+        iteration_index:       Zero-based iteration counter.
+        knowledge_entries:     Entries extracted from earlier iterations (oldest-first).
+        max_knowledge_entries: Maximum number of entries to include.
+
+    Returns:
+        Expanded prompt string.  Identical to ``build_iteration_prompt`` output
+        when *knowledge_entries* is empty.
+    """
+    base = build_iteration_prompt(original_prompt, iteration_index)
+    if not knowledge_entries:
+        return base
+    section = build_knowledge_section(knowledge_entries, max_knowledge_entries)
+    return f"{base}\n\n{section}"
