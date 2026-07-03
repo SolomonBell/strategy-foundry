@@ -108,6 +108,7 @@ class StrategyCompiler:
                 name=s.name,
                 lookback=s.lookback,
                 description=s.description,
+                condition=s.condition.to_dict() if s.condition is not None else None,
             )
             for s in spec.signals
         ]
@@ -146,6 +147,12 @@ class StrategyCompiler:
             out_of_sample_start=spec.out_of_sample_start,
             out_of_sample_end=spec.out_of_sample_end,
             rebalance_frequency=spec.rebalance_frequency,
+            # Dynamic sizing
+            position_sizing_model=(
+                spec.position_sizing_model.to_dict()
+                if spec.position_sizing_model is not None
+                else None
+            ),
         )
 
     # ------------------------------------------------------------------

@@ -27,8 +27,9 @@ Classes:
 from __future__ import annotations
 
 from src.alpha.model import AlphaFactorType
-from src.core.models import SignalCondition, StrategySpec
+from src.core.models import PositionSizingModel, SignalCondition, StrategySpec
 from src.execution.model import ExecutionFrequency
+from src.portfolio.model import PortfolioWeightingMethod
 from src.quant.adapter import QuantDSLToStrategySpecAdapter
 from src.quant.dsl import QuantFactor, QuantFactorType, QuantStrategyDSL
 from src.research_candidate.model import ResearchCandidate, ResearchCandidateValidator
@@ -157,6 +158,34 @@ class ResearchCandidateToQuantDSLAdapter:
 
 
 # ---------------------------------------------------------------------------
+# Sizing model factory
+# ---------------------------------------------------------------------------
+
+
+def _make_sizing_model(candidate: ResearchCandidate) -> PositionSizingModel:
+    """Derive a PositionSizingModel from the candidate's portfolio model."""
+    pm = candidate.portfolio_model
+    constraints = pm.constraints
+    max_pct = constraints.max_position_pct if constraints.max_position_pct is not None else 0.10
+    min_pct = constraints.min_position_pct
+
+    if pm.weighting_method == PortfolioWeightingMethod.VOLATILITY_WEIGHT:
+        return PositionSizingModel(
+            method="inverse_volatility",
+            lookback=63,
+            max_position_pct=max_pct,
+            min_position_pct=min_pct,
+        )
+
+    # EQUAL_WEIGHT, ALPHA_WEIGHT, or any other method → fixed fraction
+    return PositionSizingModel(
+        method="fixed_fraction",
+        max_position_pct=max_pct,
+        min_position_pct=min_pct,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Phase 13C — ResearchCandidate → StrategySpec (full pipeline bridge)
 # ---------------------------------------------------------------------------
 
@@ -208,4 +237,6 @@ class ResearchCandidateToStrategySpecAdapter:
             ValueError: On any constraint violation in either adapter.
         """
         dsl = self._candidate_to_quant.to_quant_dsl(candidate)
-        return self._quant_to_spec.to_strategy_spec(dsl)
+        spec = self._quant_to_spec.to_strategy_spec(dsl)
+        spec.position_sizing_model = _make_sizing_model(candidate)
+        return spec

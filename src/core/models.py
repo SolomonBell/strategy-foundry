@@ -56,6 +56,66 @@ def _to_serializable(obj: Any) -> Any:
 
 
 @dataclass
+class PositionSizingModel:
+    """Structured position-sizing specification for a compiled strategy.
+
+    method values:
+      "fixed_fraction"      — constant fraction per position (default behaviour)
+      "inverse_volatility"  — allocate 1/σ, capped at max_position_pct
+      "volatility_target"   — allocate target_volatility/σ, capped
+      "capped_position"     — fixed fraction with hard cap and floor
+    """
+
+    _VALID_METHODS: ClassVar[frozenset[str]] = frozenset(
+        {"fixed_fraction", "inverse_volatility", "volatility_target", "capped_position"}
+    )
+
+    method: str
+    target_volatility: float | None = None  # only for volatility_target
+    lookback: int = 63                      # bars for realized-vol window
+    max_position_pct: float | None = None
+    min_position_pct: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.method not in self._VALID_METHODS:
+            raise ValueError(
+                f"PositionSizingModel.method must be one of "
+                f"{sorted(self._VALID_METHODS)}, got {self.method!r}"
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "method": self.method,
+            "target_volatility": self.target_volatility,
+            "lookback": self.lookback,
+            "max_position_pct": self.max_position_pct,
+            "min_position_pct": self.min_position_pct,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PositionSizingModel:
+        return cls(
+            method=str(data["method"]),
+            target_volatility=(
+                float(data["target_volatility"])
+                if data.get("target_volatility") is not None
+                else None
+            ),
+            lookback=int(data.get("lookback", 63)),
+            max_position_pct=(
+                float(data["max_position_pct"])
+                if data.get("max_position_pct") is not None
+                else None
+            ),
+            min_position_pct=(
+                float(data["min_position_pct"])
+                if data.get("min_position_pct") is not None
+                else None
+            ),
+        )
+
+
+@dataclass
 class SignalCondition:
     """Structured comparison condition on a signal's computed value.
 
@@ -255,6 +315,7 @@ class StrategySpec:
     max_drawdown_cutoff: Optional[float] = None    # Halt if drawdown exceeds this
     rebalance_frequency: str = "monthly"
     notes: Optional[str] = None
+    position_sizing_model: Optional[PositionSizingModel] = None
 
     def __post_init__(self) -> None:
         if not self.universe:
@@ -327,6 +388,11 @@ class StrategySpec:
             max_drawdown_cutoff=data.get("max_drawdown_cutoff"),
             rebalance_frequency=data.get("rebalance_frequency", "monthly"),
             notes=data.get("notes"),
+            position_sizing_model=(
+                PositionSizingModel.from_dict(data["position_sizing_model"])
+                if data.get("position_sizing_model") is not None
+                else None
+            ),
         )
 
 

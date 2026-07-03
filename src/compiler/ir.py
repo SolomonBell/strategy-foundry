@@ -159,6 +159,9 @@ class StrategyIR:
     out_of_sample_end: date
     rebalance_frequency: str
 
+    # Dynamic sizing (serialized PositionSizingModel dict, or None)
+    position_sizing_model: dict | None = None
+
     # ---------------------------------------------------------------------------
     # Serialization
     # ---------------------------------------------------------------------------
@@ -186,6 +189,7 @@ class StrategyIR:
             "out_of_sample_start": self.out_of_sample_start.isoformat(),
             "out_of_sample_end": self.out_of_sample_end.isoformat(),
             "rebalance_frequency": self.rebalance_frequency,
+            "position_sizing_model": self.position_sizing_model,
         }
 
     @classmethod
@@ -212,6 +216,7 @@ class StrategyIR:
             out_of_sample_start=date.fromisoformat(data["out_of_sample_start"]),
             out_of_sample_end=date.fromisoformat(data["out_of_sample_end"]),
             rebalance_frequency=data["rebalance_frequency"],
+            position_sizing_model=data.get("position_sizing_model"),
         )
 
 

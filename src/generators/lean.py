@@ -164,6 +164,66 @@ def _stop_display(stop_pct: float | None) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Dynamic sizing helpers
+# ---------------------------------------------------------------------------
+
+
+_DYNAMIC_SIZING_METHODS: frozenset[str] = frozenset(
+    {"inverse_volatility", "volatility_target"}
+)
+
+
+def _sizing_is_dynamic(psm: dict | None) -> bool:
+    return bool(psm and psm.get("method") in _DYNAMIC_SIZING_METHODS)
+
+
+def _emit_set_holdings(
+    L: list[str], symbol_expr: str, max_pct: float, dynamic_sizing: bool, indent: int
+) -> None:
+    """Emit set_holdings — static literal or dynamic compute call."""
+    pad = " " * indent
+    if dynamic_sizing:
+        L.append(f"{pad}position_size = self._compute_position_size({symbol_expr}, data)")
+        L.append(f"{pad}self.set_holdings({symbol_expr}, position_size)")
+    else:
+        L.append(f"{pad}self.set_holdings({symbol_expr}, {max_pct})")
+
+
+def _emit_compute_position_size_method(L: list[str], psm: dict) -> None:
+    """Append the _compute_position_size method definition to L."""
+    method = psm.get("method", "inverse_volatility")
+    lookback = int(psm.get("lookback", 63))
+    max_pct = psm.get("max_position_pct") or 1.0
+    min_pct = psm.get("min_position_pct") or 0.0
+    target_vol = psm.get("target_volatility")
+
+    L.append("")
+    L.append("    def _compute_position_size(self, symbol, data) -> float:")
+    if method == "inverse_volatility":
+        L.append("        # Inverse-volatility position sizing")
+    else:
+        L.append("        # Volatility-target position sizing")
+    L.append("        if not self._sizing_closes.IsReady:")
+    L.append(f"            return {min_pct}")
+    L.append(f"        closes = [self._sizing_closes[i] for i in range({lookback + 1})]")
+    L.append(f"        rets = [closes[i] / closes[i + 1] - 1 for i in range({lookback})]")
+    L.append(f"        mean = sum(rets) / {lookback}")
+    L.append(
+        f"        var = sum((r - mean) ** 2 for r in rets) / {lookback - 1}"
+        if lookback > 1
+        else "        var = 0.0"
+    )
+    L.append("        realized_vol = var ** 0.5 * 252 ** 0.5")
+    L.append("        if realized_vol <= 0:")
+    L.append(f"            return {min_pct}")
+    if method == "volatility_target":
+        L.append(f"        raw = {target_vol} / realized_vol")
+    else:
+        L.append("        raw = 1.0 / realized_vol")
+    L.append(f"        return max(min(raw, {max_pct}), {min_pct})")
+
+
+# ---------------------------------------------------------------------------
 # Code builder
 # ---------------------------------------------------------------------------
 
@@ -192,6 +252,9 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
     stop_disp = _stop_display(ir.risk_management.stop_loss_pct)
     single_sym = len(ir.symbols) == 1
     primary = ir.symbols[0] if ir.symbols else "UNKNOWN"
+
+    psm: dict | None = ir.position_sizing_model
+    dynamic_sizing = _sizing_is_dynamic(psm)
 
     L: list[str] = []
 
@@ -353,6 +416,12 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
                 f"        # TODO: {sig.name} (lookback={sig.lookback}): {sig.description}"
             )
 
+    if dynamic_sizing and psm is not None:
+        lb = int(psm.get("lookback", 63))
+        L.append("")
+        L.append("        # Dynamic position sizing: rolling close window")
+        L.append(f"        self._sizing_closes = RollingWindow[float]({lb + 1})")
+
     L.append("")
 
     # ------------------------------------------------------------------
@@ -366,13 +435,13 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
         slow = sorted_sma[-1]
 
         if single_sym:
-            _lean_ondata_single(L, fast, slow, ir)
+            _lean_ondata_single(L, fast, slow, ir, dynamic_sizing)
         else:
-            _lean_ondata_multi(L, fast, slow, ir)
+            _lean_ondata_multi(L, fast, slow, ir, dynamic_sizing)
     elif len(sma_sigs) == 1:
         sig = sma_sigs[0]
         if single_sym and _is_price_vs_sma_regime(ir.entry_conditions, ir.exit_conditions):
-            _lean_ondata_single_regime(L, sig, ir)
+            _lean_ondata_single_regime(L, sig, ir, dynamic_sizing)
         else:
             attr = sig.name if single_sym else f"{sig.name}[symbol]"
             L.append(f"        if not self.{attr}.IsReady:")
@@ -385,13 +454,13 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
                 f"        # TODO: Implement entry/exit using self.{sig.name}.Current.Value"
             )
     elif has_oscillator and single_sym:
-        _lean_ondata_oscillator(L, rsi_sigs, hvol_sigs, atr_sigs, momentum_sigs, ir)
+        _lean_ondata_oscillator(L, rsi_sigs, hvol_sigs, atr_sigs, momentum_sigs, ir, dynamic_sizing)
     elif (
         momentum_sigs
         and single_sym
         and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions)
     ):
-        _lean_ondata_single_momentum(L, momentum_sigs[0], ir)
+        _lean_ondata_single_momentum(L, momentum_sigs[0], ir, dynamic_sizing)
     else:
         L.append("        # No SMA or return/momentum signals — cannot generate entry/exit logic")
         L.append("        # TODO: Implement on_data logic for this strategy")
@@ -408,6 +477,9 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
         L.append("        # No stop-loss defined in this spec")
     L.append("")
 
+    if dynamic_sizing and psm is not None:
+        _emit_compute_position_size_method(L, psm)
+
     return "\n".join(L)
 
 
@@ -416,6 +488,7 @@ def _lean_ondata_single(
     fast: SignalIR,
     slow: SignalIR,
     ir: StrategyIR,
+    dynamic_sizing: bool = False,
 ) -> None:
     """Append single-symbol SMA crossover on_data body to L (in-place)."""
     primary = ir.symbols[0]
@@ -428,6 +501,9 @@ def _lean_ondata_single(
     L.append("        if symbol not in data:")
     L.append("            return")
     L.append("")
+    if dynamic_sizing:
+        L.append("        self._sizing_closes.Add(data[symbol].Close)")
+        L.append("")
     L.append(f"        fast = self.{fast.name}.Current.Value")
     L.append(f"        slow = self.{slow.name}.Current.Value")
     L.append("        is_invested = self.portfolio[symbol].Invested")
@@ -435,7 +511,7 @@ def _lean_ondata_single(
     L.append("        if not is_invested and fast > slow:")
     for cond in ir.entry_conditions:
         L.append(f"            # {cond}")
-    L.append(f"            self.set_holdings(symbol, {max_pct})")
+    _emit_set_holdings(L, "symbol", max_pct, dynamic_sizing, 12)
     L.append("")
     L.append("        elif is_invested and fast < slow:")
     for cond in ir.exit_conditions:
@@ -447,6 +523,7 @@ def _lean_ondata_single_regime(
     L: list[str],
     sig: SignalIR,
     ir: StrategyIR,
+    dynamic_sizing: bool = False,
 ) -> None:
     """Append single-symbol price-vs-SMA regime filter on_data body to L (in-place).
 
@@ -466,6 +543,9 @@ def _lean_ondata_single_regime(
     L.append("        if symbol not in data:")
     L.append("            return")
     L.append("")
+    if dynamic_sizing:
+        L.append("        self._sizing_closes.Add(data[symbol].Close)")
+        L.append("")
     L.append(f"        sma_value = self.{sig.name}.Current.Value")
     L.append("        price = data[symbol].Close")
     L.append("        is_invested = self.portfolio[symbol].Invested")
@@ -473,7 +553,7 @@ def _lean_ondata_single_regime(
     L.append("        if not is_invested and price > sma_value:")
     for cond in ir.entry_conditions:
         L.append(f"            # {cond}")
-    L.append(f"            self.set_holdings(symbol, {max_pct})")
+    _emit_set_holdings(L, "symbol", max_pct, dynamic_sizing, 12)
     L.append("")
     L.append("        elif is_invested and price < sma_value:")
     for cond in ir.exit_conditions:
@@ -488,6 +568,7 @@ def _lean_ondata_oscillator(
     atr_sigs: list[SignalIR],
     momentum_sigs: list[SignalIR],
     ir: StrategyIR,
+    dynamic_sizing: bool = False,
 ) -> None:
     """Append oscillator composite on_data body to L (in-place).
 
@@ -514,9 +595,11 @@ def _lean_ondata_oscillator(
     L.append("")
 
     # RollingWindow buffers need manual updates on every bar (before IsReady guard).
-    needs_window_update = bool(hvol_sigs or momentum_sigs)
+    needs_window_update = bool(hvol_sigs or momentum_sigs or dynamic_sizing)
     if needs_window_update:
         L.append("        # Update rolling windows on every bar (before readiness guard)")
+        if dynamic_sizing:
+            L.append("        self._sizing_closes.Add(data[symbol].Close)")
         for sig in hvol_sigs:
             L.append(f"        self._{sig.name}_closes.Add(data[symbol].Close)")
         for sig in momentum_sigs:
@@ -623,7 +706,7 @@ def _lean_ondata_oscillator(
     L.append(f"        if not is_invested and ({entry_expr}):")
     for cond in ir.entry_conditions:
         L.append(f"            # {cond}")
-    L.append(f"            self.set_holdings(symbol, {max_pct})")
+    _emit_set_holdings(L, "symbol", max_pct, dynamic_sizing, 12)
     L.append("")
     L.append(f"        elif is_invested and ({exit_expr}):")
     for cond in ir.exit_conditions:
@@ -635,6 +718,7 @@ def _lean_ondata_single_momentum(
     L: list[str],
     sig: SignalIR,
     ir: StrategyIR,
+    dynamic_sizing: bool = False,
 ) -> None:
     """Append single-symbol return/momentum lookback on_data body to L (in-place).
 
@@ -655,6 +739,8 @@ def _lean_ondata_single_momentum(
     L.append("        if symbol not in data:")
     L.append("            return")
     L.append("")
+    if dynamic_sizing:
+        L.append("        self._sizing_closes.Add(data[symbol].Close)")
     L.append(f"        self.{window_attr}.Add(data[symbol].Close)")
     L.append("")
     L.append(f"        if not self.{window_attr}.IsReady:")
@@ -667,7 +753,7 @@ def _lean_ondata_single_momentum(
     L.append("        if not is_invested and current_close > lookback_close:")
     for cond in ir.entry_conditions:
         L.append(f"            # {cond}")
-    L.append(f"            self.set_holdings(symbol, {max_pct})")
+    _emit_set_holdings(L, "symbol", max_pct, dynamic_sizing, 12)
     L.append("")
     L.append("        elif is_invested and current_close <= lookback_close:")
     for cond in ir.exit_conditions:
@@ -680,6 +766,7 @@ def _lean_ondata_multi(
     fast: SignalIR,
     slow: SignalIR,
     ir: StrategyIR,
+    dynamic_sizing: bool = False,
 ) -> None:
     """Append multi-symbol SMA crossover on_data body to L (in-place)."""
     max_pct = ir.max_position_pct
@@ -694,6 +781,9 @@ def _lean_ondata_multi(
     )
     L.append("                continue")
     L.append("")
+    if dynamic_sizing:
+        L.append("            self._sizing_closes.Add(data[symbol].Close)")
+        L.append("")
     L.append(f"            fast = self.{fast.name}[symbol].Current.Value")
     L.append(f"            slow = self.{slow.name}[symbol].Current.Value")
     L.append("            is_invested = self.portfolio[symbol].Invested")
@@ -701,7 +791,7 @@ def _lean_ondata_multi(
     L.append("            if not is_invested and fast > slow:")
     for cond in ir.entry_conditions:
         L.append(f"                # {cond}")
-    L.append(f"                self.set_holdings(symbol, {max_pct})")
+    _emit_set_holdings(L, "symbol", max_pct, dynamic_sizing, 16)
     L.append("")
     L.append("            elif is_invested and fast < slow:")
     for cond in ir.exit_conditions:
