@@ -12,9 +12,12 @@ Commands:
 
 import argparse
 import json
+import os
 import sys
 from datetime import date
 from pathlib import Path
+
+from dotenv import load_dotenv
 
 from src.agents import ExperimentManager
 from src.core.enums import (
@@ -45,6 +48,12 @@ from src.database import ExperimentStore
 from src.generators import available_targets, get_generator
 from src.generators.lean import LeanProjectGenerator, write_lean_project
 from src.strategies import StrategySpecValidator, load_strategy_spec
+
+load_dotenv()  # load .env from project root (no-op if file absent)
+
+# Model used by all --provider claude subcommands.
+# Override per-project via ANTHROPIC_MODEL in .env or the shell.
+_DEFAULT_CLAUDE_MODEL: str = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
 
 
 # ---------------------------------------------------------------------------
@@ -559,9 +568,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ai_exp_p.add_argument(
         "--model",
-        default="claude-sonnet-4-5",
+        default=_DEFAULT_CLAUDE_MODEL,
         metavar="MODEL",
-        help="Model name when --provider claude is selected (default: claude-sonnet-4-5)",
+        help="Model name when --provider claude is selected (default: $ANTHROPIC_MODEL or claude-haiku-4-5-20251001)",
     )
     ai_exp_p.add_argument(
         "--output",
@@ -644,9 +653,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ai_batch_p.add_argument(
         "--model",
-        default="claude-sonnet-4-5",
+        default=_DEFAULT_CLAUDE_MODEL,
         metavar="MODEL",
-        help="Model name when --provider claude is selected (default: claude-sonnet-4-5)",
+        help="Model name when --provider claude is selected (default: $ANTHROPIC_MODEL or claude-haiku-4-5-20251001)",
     )
     ai_batch_p.add_argument(
         "--count",
@@ -748,9 +757,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rpr_p.add_argument(
         "--model",
-        default="claude-sonnet-4-5",
+        default=_DEFAULT_CLAUDE_MODEL,
         metavar="MODEL",
-        help="Model name when --provider claude is selected (default: claude-sonnet-4-5)",
+        help="Model name when --provider claude is selected (default: $ANTHROPIC_MODEL or claude-haiku-4-5-20251001)",
     )
     rpr_p.add_argument(
         "--store-dir",
@@ -805,9 +814,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     research_demo_p.add_argument(
         "--model",
-        default="claude-sonnet-4-5",
+        default=_DEFAULT_CLAUDE_MODEL,
         metavar="MODEL",
-        help="Model name when --provider claude is selected (default: claude-sonnet-4-5)",
+        help="Model name when --provider claude is selected (default: $ANTHROPIC_MODEL or claude-haiku-4-5-20251001)",
     )
     research_demo_p.add_argument(
         "--start-date",
@@ -875,9 +884,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     research_campaign_p.add_argument(
         "--model",
-        default="claude-sonnet-4-5",
+        default=_DEFAULT_CLAUDE_MODEL,
         metavar="MODEL",
-        help="Model name when --provider claude is selected (default: claude-sonnet-4-5)",
+        help="Model name when --provider claude is selected (default: $ANTHROPIC_MODEL or claude-haiku-4-5-20251001)",
     )
     research_campaign_p.add_argument(
         "--iterations",
@@ -2595,6 +2604,8 @@ def _build_research_execution_service(args: argparse.Namespace):
     pipeline_runner = _build_research_pipeline_runner(args)
     backtest_runner = _build_ai_backtest_runner(args.backtest_mode, args)
 
+    campaign_constraints = getattr(args, "_campaign_constraints", None)
+
     return ResearchExecutionService(
         pipeline_runner=pipeline_runner,
         backtest_runner=backtest_runner,
@@ -2603,6 +2614,7 @@ def _build_research_execution_service(args: argparse.Namespace):
             benchmark_return_pct=benchmark_return,
         ),
         analysis_provider=AnalysisAgent(),
+        campaign_constraints=campaign_constraints,
     )
 
 
@@ -3084,6 +3096,7 @@ def _build_research_campaign_runner(args: argparse.Namespace):
     """Build ResearchCampaignRunner from CLI args.  Monkeypatchable for testing."""
     import argparse as _ap
 
+    from src.research_pipeline.campaign_constraints import CampaignConstraints
     from src.research_pipeline.research_campaign_runner import ResearchCampaignRunner
     from src.research_knowledge.knowledge_store import ResearchKnowledgeStore
 
@@ -3091,6 +3104,15 @@ def _build_research_campaign_runner(args: argparse.Namespace):
     demo_args = _ap.Namespace(**vars(args))
     demo_args.store_dir = getattr(
         args, "execution_store_dir", "data/research_execution_results"
+    )
+    # Enforce the hard constraints that every campaign iteration prompt already
+    # asks Claude to respect.  These prevent wasted LEAN runs on invalid candidates.
+    demo_args._campaign_constraints = CampaignConstraints(
+        max_position_pct=0.20,
+        require_long_only=True,
+        require_no_shorting=True,
+        require_no_margin=True,
+        max_momentum_factors=1,
     )
     demo_runner = _build_research_demo_runner(demo_args)
 

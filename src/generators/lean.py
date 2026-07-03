@@ -351,59 +351,108 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
                 )
                 L.append(f"        self.{sig.name} = " + "{" + entries + "}")
     elif has_oscillator:
-        # RSI, HVOL, ATR (optionally combined with momentum) — oscillator composite path.
-        L.append("        # RSI indicators (mean-reversion)")
-        for sig in rsi_sigs:
-            L.append(f"        # {sig.name}: {sig.description}")
-            L.append(
-                f"        self.{sig.name} = "
-                f'self.RSI("{primary}", {sig.lookback}, '
-                f"MovingAverageType.WILDERS, {resolution})"
-            )
-        if hvol_sigs:
-            L.append("        # Historical-volatility rolling-window buffers")
-        for sig in hvol_sigs:
-            L.append(f"        # {sig.name}: {sig.description}")
-            L.append(
-                f"        self._{sig.name}_closes = "
-                f"RollingWindow[float]({sig.lookback + 1})"
-            )
-            cond = sig.condition or {}
-            sma_lb = cond.get("sma_lookback")
-            if sma_lb is not None:
+        if single_sym:
+            # RSI, HVOL, ATR (optionally combined with momentum) — oscillator composite path.
+            L.append("        # RSI indicators (mean-reversion)")
+            for sig in rsi_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
                 L.append(
-                    f"        self._{sig.name}_sma_values = "
-                    f"RollingWindow[float]({sma_lb + 1})"
+                    f"        self.{sig.name} = "
+                    f'self.RSI("{primary}", {sig.lookback}, '
+                    f"MovingAverageType.WILDERS, {resolution})"
                 )
-        if atr_sigs:
-            L.append("        # ATR indicators (normalised volatility filter)")
-        for sig in atr_sigs:
-            L.append(f"        # {sig.name}: {sig.description}")
-            L.append(
-                f"        self.{sig.name} = "
-                f'self.ATR("{primary}", {sig.lookback}, '
-                f"MovingAverageType.WILDERS, {resolution})"
-            )
-        if momentum_sigs:
-            L.append("        # Return/momentum lookback windows (mixed with oscillators)")
-        for sig in momentum_sigs:
-            L.append(f"        # {sig.name}: {sig.description}")
-            L.append(
-                f"        self.{sig.name}_window = "
-                f"RollingWindow[float]({sig.lookback + 1})"
-            )
+            if hvol_sigs:
+                L.append("        # Historical-volatility rolling-window buffers")
+            for sig in hvol_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
+                L.append(
+                    f"        self._{sig.name}_closes = "
+                    f"RollingWindow[float]({sig.lookback + 1})"
+                )
+                cond = sig.condition or {}
+                sma_lb = cond.get("sma_lookback")
+                if sma_lb is not None:
+                    L.append(
+                        f"        self._{sig.name}_sma_values = "
+                        f"RollingWindow[float]({sma_lb + 1})"
+                    )
+            if atr_sigs:
+                L.append("        # ATR indicators (normalised volatility filter)")
+            for sig in atr_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
+                L.append(
+                    f"        self.{sig.name} = "
+                    f'self.ATR("{primary}", {sig.lookback}, '
+                    f"MovingAverageType.WILDERS, {resolution})"
+                )
+            if momentum_sigs:
+                L.append("        # Return/momentum lookback windows (mixed with oscillators)")
+            for sig in momentum_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
+                L.append(
+                    f"        self.{sig.name}_window = "
+                    f"RollingWindow[float]({sig.lookback + 1})"
+                )
+        else:
+            # Multi-symbol oscillator: per-symbol indicator dicts.
+            if rsi_sigs:
+                L.append("        # RSI indicators per symbol")
+            for sig in rsi_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
+                entries = ", ".join(
+                    f'"{sym}": self.RSI("{sym}", {sig.lookback}, MovingAverageType.WILDERS, {resolution})'
+                    for sym in ir.symbols
+                )
+                L.append(f"        self.{sig.name} = " + "{" + entries + "}")
+            if hvol_sigs:
+                L.append("        # Historical-volatility rolling-window buffers per symbol")
+            for sig in hvol_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
+                entries = ", ".join(
+                    f'"{sym}": RollingWindow[float]({sig.lookback + 1})'
+                    for sym in ir.symbols
+                )
+                L.append(f"        self._{sig.name}_closes = " + "{" + entries + "}")
+            if atr_sigs:
+                L.append("        # ATR indicators per symbol")
+            for sig in atr_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
+                entries = ", ".join(
+                    f'"{sym}": self.ATR("{sym}", {sig.lookback}, MovingAverageType.WILDERS, {resolution})'
+                    for sym in ir.symbols
+                )
+                L.append(f"        self.{sig.name} = " + "{" + entries + "}")
+            if momentum_sigs:
+                L.append("        # Return/momentum lookback windows per symbol")
+            for sig in momentum_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
+                entries = ", ".join(
+                    f'"{sym}": RollingWindow[float]({sig.lookback + 1})'
+                    for sym in ir.symbols
+                )
+                L.append(f"        self.{sig.name}_window = " + "{" + entries + "}")
     elif momentum_sigs:
-        L.append("        # Return/momentum lookback windows")
-        for sig in momentum_sigs:
-            L.append(f"        # {sig.name}: {sig.description}")
-            L.append(
-                f"        # Window holds {sig.lookback + 1} daily closes "
-                f"(current + {sig.lookback} past bars)"
-            )
-            L.append(
-                f"        self.{sig.name}_window = "
-                f"RollingWindow[float]({sig.lookback + 1})"
-            )
+        if single_sym:
+            L.append("        # Return/momentum lookback windows")
+            for sig in momentum_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
+                L.append(
+                    f"        # Window holds {sig.lookback + 1} daily closes "
+                    f"(current + {sig.lookback} past bars)"
+                )
+                L.append(
+                    f"        self.{sig.name}_window = "
+                    f"RollingWindow[float]({sig.lookback + 1})"
+                )
+        else:
+            L.append("        # Return/momentum lookback windows per symbol")
+            for sig in momentum_sigs:
+                L.append(f"        # {sig.name}: {sig.description}")
+                entries = ", ".join(
+                    f'"{sym}": RollingWindow[float]({sig.lookback + 1})'
+                    for sym in ir.symbols
+                )
+                L.append(f"        self.{sig.name}_window = " + "{" + entries + "}")
     else:
         L.append("        # No recognized signals found in this spec")
         L.append("        # TODO: Define indicators for your signal types")
@@ -455,12 +504,16 @@ def _build_lean_code(ir: StrategyIR, algorithm_name: str) -> str:
             )
     elif has_oscillator and single_sym:
         _lean_ondata_oscillator(L, rsi_sigs, hvol_sigs, atr_sigs, momentum_sigs, ir, dynamic_sizing)
+    elif has_oscillator and not single_sym:
+        _lean_ondata_multi_oscillator(L, rsi_sigs, hvol_sigs, atr_sigs, momentum_sigs, ir, dynamic_sizing)
     elif (
         momentum_sigs
         and single_sym
         and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions)
     ):
         _lean_ondata_single_momentum(L, momentum_sigs[0], ir, dynamic_sizing)
+    elif momentum_sigs and not single_sym:
+        _lean_ondata_multi_momentum(L, momentum_sigs, ir, dynamic_sizing)
     else:
         L.append("        # No SMA or return/momentum signals — cannot generate entry/exit logic")
         L.append("        # TODO: Implement on_data logic for this strategy")
@@ -761,6 +814,183 @@ def _lean_ondata_single_momentum(
     L.append("            self.liquidate(symbol)")
 
 
+def _lean_ondata_multi_oscillator(
+    L: list[str],
+    rsi_sigs: list[SignalIR],
+    hvol_sigs: list[SignalIR],
+    atr_sigs: list[SignalIR],
+    momentum_sigs: list[SignalIR],
+    ir: StrategyIR,
+    dynamic_sizing: bool = False,
+) -> None:
+    """Append multi-symbol oscillator on_data body to L (in-place).
+
+    Scores each symbol using its per-symbol indicator dict and selects the
+    highest-scoring qualifying symbol.  Liquidates all non-held symbols.
+
+    Entry logic (per symbol): AND of all signal conditions.
+    Score: composite of signal values (lower RSI/vol = higher score for
+    mean-reversion signals; higher momentum return = higher score).
+    """
+    symbols = ir.symbols
+    max_pct = ir.max_position_pct
+
+    L.append(f"        _symbols = {symbols!r}")
+    L.append("")
+
+    # Update rolling windows before readiness check (manual-update pattern).
+    if hvol_sigs or momentum_sigs:
+        L.append("        # Update rolling windows for all symbols")
+        for sig in hvol_sigs:
+            L.append("        for _sym in _symbols:")
+            L.append("            if _sym in data:")
+            L.append(f"                self._{sig.name}_closes[_sym].Add(data[_sym].Close)")
+        for sig in momentum_sigs:
+            L.append("        for _sym in _symbols:")
+            L.append("            if _sym in data:")
+            L.append(f"                self.{sig.name}_window[_sym].Add(data[_sym].Close)")
+        L.append("")
+
+    L.append("        # Score each qualifying symbol")
+    L.append("        _scores = {}")
+    L.append("        for _symbol in _symbols:")
+    L.append("            if _symbol not in data:")
+    L.append("                continue")
+    L.append("")
+
+    # Build readiness check.
+    ready_parts: list[str] = []
+    for sig in rsi_sigs:
+        ready_parts.append(f"self.{sig.name}[_symbol].IsReady")
+    for sig in hvol_sigs:
+        ready_parts.append(f"self._{sig.name}_closes[_symbol].IsReady")
+    for sig in atr_sigs:
+        ready_parts.append(f"self.{sig.name}[_symbol].IsReady")
+    for sig in momentum_sigs:
+        ready_parts.append(f"self.{sig.name}_window[_symbol].IsReady")
+
+    if ready_parts:
+        joined = " and ".join(ready_parts)
+        L.append(f"            if not ({joined}):")
+        L.append("                continue")
+        L.append("")
+
+    # Per-signal computation and scoring.
+    entry_conds: list[str] = []
+    score_parts: list[str] = []
+
+    for sig in rsi_sigs:
+        cond = sig.condition or {}
+        oversold = float(cond.get("threshold", 30)) if cond.get("operator") == "<" else 30.0
+        L.append(f"            # RSI signal: {sig.name}")
+        L.append(f"            _{sig.name}_val = self.{sig.name}[_symbol].Current.Value")
+        L.append(f"            _{sig.name}_entry = _{sig.name}_val < {oversold}")
+        entry_conds.append(f"_{sig.name}_entry")
+        score_parts.append(f"(100.0 - _{sig.name}_val)")  # higher score for lower RSI
+
+    for sig in hvol_sigs:
+        n = sig.lookback
+        cond = sig.condition or {}
+        L.append(f"            # Historical volatility signal: {sig.name}")
+        L.append(f"            _{sig.name}_cls = [self._{sig.name}_closes[_symbol][_i] for _i in range({n + 1})]")
+        L.append(f"            _{sig.name}_rets = [_{sig.name}_cls[_i] / _{sig.name}_cls[_i + 1] - 1 for _i in range({n})]")
+        L.append(f"            _{sig.name}_mean = sum(_{sig.name}_rets) / {n}")
+        L.append(f"            _{sig.name}_var = sum((_r - _{sig.name}_mean) ** 2 for _r in _{sig.name}_rets) / {n - 1}")
+        L.append(f"            _{sig.name}_val = _{sig.name}_var ** 0.5 * 252 ** 0.5")
+        if cond.get("threshold") is not None and cond.get("operator") == "<":
+            entry_thr = float(cond["threshold"])
+        else:
+            entry_thr = 0.20
+        L.append(f"            _{sig.name}_entry = _{sig.name}_val < {entry_thr}")
+        entry_conds.append(f"_{sig.name}_entry")
+        score_parts.append(f"(1.0 - _{sig.name}_val)")  # lower vol = higher score
+
+    for sig in atr_sigs:
+        cond = sig.condition or {}
+        entry_pct = float(cond.get("threshold", 0.02)) if cond.get("operator") == "<" else 0.02
+        L.append(f"            # ATR signal: {sig.name}")
+        L.append(f"            _{sig.name}_val = self.{sig.name}[_symbol].Current.Value")
+        L.append(f"            _{sig.name}_price = data[_symbol].Close")
+        L.append(f"            _{sig.name}_pct = _{sig.name}_val / _{sig.name}_price if _{sig.name}_price > 0 else 1.0")
+        L.append(f"            _{sig.name}_entry = _{sig.name}_pct < {entry_pct}")
+        entry_conds.append(f"_{sig.name}_entry")
+        score_parts.append(f"(1.0 - _{sig.name}_pct)")  # lower ATR ratio = higher score
+
+    for sig in momentum_sigs:
+        n = sig.lookback
+        L.append(f"            # Momentum signal: {sig.name}")
+        L.append(f"            _{sig.name}_cur = self.{sig.name}_window[_symbol][0]")
+        L.append(f"            _{sig.name}_past = self.{sig.name}_window[_symbol][{n}]")
+        L.append(f"            _{sig.name}_ret = (_{sig.name}_cur - _{sig.name}_past) / _{sig.name}_past if _{sig.name}_past != 0 else 0.0")
+        L.append(f"            _{sig.name}_entry = _{sig.name}_cur > _{sig.name}_past")
+        entry_conds.append(f"_{sig.name}_entry")
+        score_parts.append(f"_{sig.name}_ret")  # higher return = higher score
+
+    entry_expr = " and ".join(entry_conds) if entry_conds else "True"
+    score_expr = " + ".join(score_parts) if score_parts else "0.0"
+
+    L.append(f"            if {entry_expr}:")
+    L.append(f"                _scores[_symbol] = {score_expr}")
+    L.append("")
+
+    L.append("        # Hold best qualifying symbol; liquidate all others")
+    L.append("        if _scores:")
+    L.append("            _best = max(_scores, key=_scores.get)")
+    L.append("            for _sym in _symbols:")
+    L.append("                if _sym == _best:")
+    L.append(f"                    self.set_holdings(_sym, {max_pct})")
+    L.append("                else:")
+    L.append("                    self.liquidate(_sym)")
+    L.append("        else:")
+    L.append("            for _sym in _symbols:")
+    L.append("                self.liquidate(_sym)")
+
+
+def _lean_ondata_multi_momentum(
+    L: list[str],
+    momentum_sigs: list[SignalIR],
+    ir: StrategyIR,
+    dynamic_sizing: bool = False,
+) -> None:
+    """Append multi-symbol pure-momentum on_data body to L (in-place).
+
+    Uses the first momentum signal for cross-sectional ranking: hold the
+    highest-return symbol when its return is positive; otherwise hold cash.
+    """
+    symbols = ir.symbols
+    max_pct = ir.max_position_pct
+    sig = momentum_sigs[0]
+
+    L.append(f"        _symbols = {symbols!r}")
+    L.append("")
+    L.append(f"        # Update {sig.name} window for all symbols")
+    L.append("        for _sym in _symbols:")
+    L.append("            if _sym in data:")
+    L.append(f"                self.{sig.name}_window[_sym].Add(data[_sym].Close)")
+    L.append("")
+    L.append("        _scores = {}")
+    L.append("        for _symbol in _symbols:")
+    L.append("            if _symbol not in data:")
+    L.append("                continue")
+    L.append(f"            if not self.{sig.name}_window[_symbol].IsReady:")
+    L.append("                continue")
+    L.append(f"            _cur = self.{sig.name}_window[_symbol][0]")
+    L.append(f"            _past = self.{sig.name}_window[_symbol][{sig.lookback}]")
+    L.append("            if _cur > _past and _past != 0:")
+    L.append("                _scores[_symbol] = (_cur - _past) / _past")
+    L.append("")
+    L.append("        if _scores:")
+    L.append("            _best = max(_scores, key=_scores.get)")
+    L.append("            for _sym in _symbols:")
+    L.append("                if _sym == _best:")
+    L.append(f"                    self.set_holdings(_sym, {max_pct})")
+    L.append("                else:")
+    L.append("                    self.liquidate(_sym)")
+    L.append("        else:")
+    L.append("            for _sym in _symbols:")
+    L.append("                self.liquidate(_sym)")
+
+
 def _lean_ondata_multi(
     L: list[str],
     fast: SignalIR,
@@ -866,14 +1096,17 @@ class LeanProjectGenerator(BaseGenerator):
             and len(ir.symbols) == 1
             and _is_price_vs_sma_regime(ir.entry_conditions, ir.exit_conditions)
         )
+        single_sym = len(ir.symbols) == 1
         is_momentum = (
             not sma_sigs
             and not has_oscillator
             and bool(momentum_sigs)
-            and len(ir.symbols) == 1
-            and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions)
+            and (
+                (single_sym and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions))
+                or not single_sym
+            )
         )
-        is_oscillator = has_oscillator and not sma_sigs and len(ir.symbols) == 1
+        is_oscillator = has_oscillator and not sma_sigs
 
         return GeneratedCode(
             target=self.target_name,
@@ -912,13 +1145,11 @@ class LeanProjectGenerator(BaseGenerator):
             warns.append("No signals defined; on_data will contain only TODO stubs")
         elif not sma_sigs:
             single_sym = len(ir.symbols) == 1
-            is_pure_momentum = (
-                bool(momentum_sigs)
-                and not has_oscillator
-                and single_sym
-                and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions)
+            is_oscillator_path = has_oscillator  # single or multi-symbol
+            is_pure_momentum = bool(momentum_sigs) and not has_oscillator and (
+                (single_sym and _is_momentum_lookback_lean(ir.entry_conditions, ir.exit_conditions))
+                or not single_sym
             )
-            is_oscillator_path = has_oscillator and single_sym
             if not is_pure_momentum and not is_oscillator_path:
                 warns.append(
                     "No sma_<n> signals found; crossover logic not generated — "

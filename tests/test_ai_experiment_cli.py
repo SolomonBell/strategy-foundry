@@ -141,14 +141,14 @@ def test_build_parser_default_provider_is_mock():
 
 
 def test_build_parser_default_model():
-    from src.cli import build_parser
+    from src.cli import _DEFAULT_CLAUDE_MODEL, build_parser
     parser = build_parser()
     args = parser.parse_args([
         "run-ai-experiment",
         "--corpus-path", str(SAMPLE_CORPUS),
         "--universe", "SPY",
     ])
-    assert args.model == "claude-sonnet-4-5"
+    assert args.model == _DEFAULT_CLAUDE_MODEL
 
 
 def test_build_parser_accepts_multiple_universe_symbols():

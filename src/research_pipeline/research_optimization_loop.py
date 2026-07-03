@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from src.research_candidate.model import ResearchCandidate
+    from src.research_pipeline.knowledge_guided_mutation import KnowledgeGuidedMutationService
     from src.research_pipeline.research_candidate_mutation_service import (
         ResearchCandidateMutationResult,
         ResearchCandidateMutationService,
@@ -68,6 +69,8 @@ class ResearchOptimizationIteration:
     execution_result: ResearchExecutionResult
     mutation_result: ResearchCandidateMutationResult | None
     walk_forward_result: WalkForwardValidationResult | None = None
+    knowledge_entry_ids_used: list[str] = field(default_factory=list)
+    knowledge_entry_count_used: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -82,6 +85,8 @@ class ResearchOptimizationIteration:
                 if self.walk_forward_result is not None
                 else None
             ),
+            "knowledge_entry_ids_used": list(self.knowledge_entry_ids_used),
+            "knowledge_entry_count_used": self.knowledge_entry_count_used,
         }
 
     @classmethod
@@ -109,6 +114,8 @@ class ResearchOptimizationIteration:
                 if wfr_data is not None
                 else None
             ),
+            knowledge_entry_ids_used=list(data.get("knowledge_entry_ids_used", [])),
+            knowledge_entry_count_used=int(data.get("knowledge_entry_count_used", 0)),
         )
 
 
@@ -239,10 +246,14 @@ class ResearchOptimizationLoop:
         max_iterations: int = 3,
         walk_forward_validator: WalkForwardValidator | None = None,
         validation_window: ValidationWindow | None = None,
+        knowledge_mutation_service: KnowledgeGuidedMutationService | None = None,
+        knowledge_entries: list | None = None,
     ) -> None:
         self._execution_service = execution_service
         self._mutation_service = mutation_service
         self._max_iterations = max_iterations
+        self._knowledge_mutation_service = knowledge_mutation_service
+        self._knowledge_entries: list = knowledge_entries if knowledge_entries is not None else []
 
         # Resolve walk-forward validator
         if walk_forward_validator is not None:
@@ -358,7 +369,7 @@ class ResearchOptimizationLoop:
                 break
 
             # ── Mutate for the next iteration ──────────────────────────
-            mutation_result = self._mutation_service.mutate(candidate, execution_result)
+            mutation_result, k_ids, k_count = self._mutate(candidate, execution_result)
             warnings.extend(mutation_result.warnings)
 
             iterations.append(
@@ -368,6 +379,8 @@ class ResearchOptimizationLoop:
                     execution_result=execution_result,
                     mutation_result=mutation_result,
                     walk_forward_result=walk_forward_result,
+                    knowledge_entry_ids_used=k_ids,
+                    knowledge_entry_count_used=k_count,
                 )
             )
 
@@ -391,6 +404,27 @@ class ResearchOptimizationLoop:
             best_walk_forward_result=best_wfr,
             warnings=warnings,
         )
+
+
+    def _mutate(
+        self,
+        candidate: ResearchCandidate,
+        execution_result: ResearchExecutionResult,
+    ) -> tuple[ResearchCandidateMutationResult, list[str], int]:
+        """Attempt knowledge-guided mutation; fall back to generic mutation.
+
+        Returns:
+            (mutation_result, knowledge_entry_ids_used, knowledge_entry_count_used)
+        """
+        if self._knowledge_mutation_service is not None and self._knowledge_entries:
+            km_result = self._knowledge_mutation_service.mutate_with_knowledge(
+                candidate, self._knowledge_entries
+            )
+            if km_result.valid:
+                ids = [e.id for e in self._knowledge_entries]
+                return km_result, ids, len(ids)
+        result = self._mutation_service.mutate(candidate, execution_result)
+        return result, [], 0
 
 
 # ---------------------------------------------------------------------------

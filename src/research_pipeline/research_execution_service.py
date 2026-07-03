@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from src.llm.contracts import StrategyGenerationInput
     from src.pipeline.interfaces import AnalysisProvider, BacktestRunner, ScoreProvider
     from src.research_candidate.model import ResearchCandidate
+    from src.research_pipeline.campaign_constraints import CampaignConstraints
     from src.research_pipeline.research_pipeline_runner import ResearchPipelineRunner
     from src.scoring.score_engine import ScoringResult
 
@@ -149,11 +150,13 @@ class ResearchExecutionService:
         backtest_runner: BacktestRunner,
         score_provider: ScoreProvider,
         analysis_provider: AnalysisProvider,
+        campaign_constraints: CampaignConstraints | None = None,
     ) -> None:
         self._pipeline_runner = pipeline_runner
         self._backtest_runner = backtest_runner
         self._score_provider = score_provider
         self._analysis_provider = analysis_provider
+        self._campaign_constraints = campaign_constraints
 
     def execute(
         self,
@@ -202,6 +205,21 @@ class ResearchExecutionService:
                 errors=["pipeline produced no StrategySpec"],
                 warnings=warnings,
             )
+
+        # Stage 1b — campaign constraint validation (fast; no backtest wasted)
+        candidate = pipeline_run.result.research_candidate
+        if candidate is not None and self._campaign_constraints is not None:
+            from src.research_pipeline.campaign_constraints import validate_candidate
+            violations = validate_candidate(candidate, self._campaign_constraints)
+            if violations:
+                return ResearchExecutionResult(
+                    pipeline_run=pipeline_run,
+                    execution_result=None,
+                    score_result=None,
+                    analysis_report=None,
+                    errors=violations,
+                    warnings=warnings,
+                )
 
         # Stages 2–4 — deterministic (shared with execute_candidate)
         return self._run_stages_2_to_4(pipeline_run, strategy_spec, warnings)

@@ -1,5 +1,9 @@
 """Research pipeline orchestration for Strategy Foundry."""
 
+from src.research_pipeline.campaign_constraints import (
+    CampaignConstraints as CampaignConstraints,
+    validate_candidate as validate_candidate,
+)
 from src.research_pipeline.knowledge_guided_mutation import (
     KnowledgeGuidedMutationService,
     mutate_with_knowledge,
