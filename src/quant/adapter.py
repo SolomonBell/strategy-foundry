@@ -1,4 +1,4 @@
-"""Quant DSL to StrategySpec adapter — Phases 11B / 18B.
+"""Quant DSL to StrategySpec adapter.
 
 Translates a validated QuantStrategyDSL into a StrategySpec that is ready
 for structural and executability validation.

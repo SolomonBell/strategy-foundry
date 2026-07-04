@@ -4,7 +4,7 @@ Replaces vague prose entry/exit rules with machine-readable factor definitions.
 v1 scope: single-symbol, daily rebalance, composite factor score with entry and
 exit thresholds.
 
-No LEAN integration in this phase.  No StrategySpec coupling.  No AI prompts.
+No LEAN integration.  No StrategySpec coupling.  No AI prompts.
 This module only defines the model.
 
 Classes:

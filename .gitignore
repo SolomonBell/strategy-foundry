@@ -231,10 +231,9 @@ lean-workspace/
 # Strategy Foundry data cache (downloaded OHLCV, not source-controlled)
 data/cache/
 data/research_pipeline_runs/*.json
+data/research_execution_results/*.json
+data/research_campaigns/*.json
+data/research_knowledge/*.json
+
+# Claude Code local settings (not source-controlled)
 .claude/
-data/research_execution_results/*.json
-data/research_campaigns/*.json
-data/research_knowledge/*.json
-data/research_execution_results/*.json
-data/research_campaigns/*.json
-data/research_knowledge/*.json

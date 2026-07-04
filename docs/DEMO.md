@@ -28,7 +28,7 @@ The full demo below works without any API key or Docker.
 Expected output:
 
 ```
-3951 passed, 1 skipped in ~20s
+5500 passed in ~45s
 ```
 
 All tests use the mock LLM provider and simulated backtest engine. No network calls, no Docker, no API key.
@@ -147,7 +147,7 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 
 The corpus (`examples/research/sample_corpus.json`) contains two documents:
 - A momentum academic paper (12-month lookback, cross-sectional)
-- An internal report on regime filtering with a 200-day SMA
+- A market commentary on regime filtering with a 200-day SMA
 
 Expected output:
 
@@ -304,7 +304,7 @@ Runs a simulated backtest then applies the scoring engine. Prints the scorecard.
 - The LLM is constrained to produce structured JSON conforming to typed schemas — not free-form Python
 - Validators enforce structural correctness and executability before any code runs
 - The knowledge engine closes the research loop: findings from experiment N inform experiment N+1
-- 3,951 tests cover every validator path, every compiler branch, and every service boundary
+- 5,500 tests cover every validator path, every compiler branch, and every service boundary
 
 **Honest limitations:**
 - Mock provider is deterministic (same output every run) — real variation requires the Claude provider

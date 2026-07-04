@@ -18,13 +18,12 @@
       "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
       "title": "Regime Filtering for Momentum Strategies",
       "document_type": "market_commentary",
-      "source": "internal://research/2024/regime-filter",
+      "source": "https://example.com/research/2024/regime-filter",
       "content": "A trend-following overlay significantly reduces momentum crashes during prolonged bear markets. By conditioning entry signals on a 200-day moving average filter applied to SPY, the strategy avoids the worst drawdowns while retaining 85% of the upside momentum premium. The combination of 12-month cross-sectional momentum with a 200-day SMA regime filter produces a Calmar ratio of 1.4 versus 0.6 for unfiltered momentum.",
       "published_at": "2024-03-01T00:00:00",
       "symbols": ["SPY"],
-      "authors": ["Internal Research Team"],
+      "authors": ["Research Team"],
       "metadata": {
-        "classification": "internal",
         "version": "1.0"
       }
     }

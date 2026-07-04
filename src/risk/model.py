@@ -7,9 +7,8 @@ Separates risk management concerns from the alpha signal layer, portfolio
 construction, and execution engine.  v1 scope: six constraint types covering
 drawdown, volatility, position sizing, turnover, leverage, and market exposure.
 
-No LEAN integration in this phase.  No AlphaModel or PortfolioModel coupling.
-No StrategySpec modification.  No CLI wiring.  This module only defines the
-data model.
+No LEAN integration.  No AlphaModel or PortfolioModel coupling.  No StrategySpec
+modification.  No CLI wiring.  This module only defines the data model.
 
 Classes:
     RiskConstraintType     Enum of supported risk constraint families.

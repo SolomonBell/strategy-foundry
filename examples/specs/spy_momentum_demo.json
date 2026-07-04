@@ -33,5 +33,5 @@
   "stop_loss_pct": -0.12,
   "max_drawdown_cutoff": null,
   "rebalance_frequency": "event-driven",
-  "notes": "Sample StrategySpec for Phase 2A validation and export pipeline demonstration."
+  "notes": "Sample StrategySpec for validation and code generation pipeline demonstration."
 }

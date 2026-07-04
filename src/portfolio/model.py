@@ -6,8 +6,8 @@ Separates portfolio construction concerns from the alpha signal layer, risk mode
 and execution engine.  v1 scope: single-universe, long-only or long/cash,
 daily/weekly/monthly rebalancing.
 
-No LEAN integration in this phase.  No AlphaModel coupling.  No StrategySpec
-modification.  No CLI wiring.  This module only defines the data model.
+No LEAN integration.  No AlphaModel coupling.  No StrategySpec modification.
+No CLI wiring.  This module only defines the data model.
 
 Classes:
     PortfolioSelectionMethod    Enum of how assets are selected from the universe.

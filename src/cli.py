@@ -1165,7 +1165,7 @@ def cmd_demo_experiment(args: argparse.Namespace, manager: ExperimentManager) ->
     strategy = GeneratedStrategy(
         spec_id=spec.id,
         code_path="strategies/sma_crossover_50_200_v1.py",
-        code_hash="demo_placeholder_sha256_not_a_real_hash_phase1e",
+        code_hash="demo_placeholder_sha256_not_a_real_hash",
         generation_method=GenerationMethod.MANUAL,
         validation_status=ValidationStatus.PASSED,
     )
@@ -1175,7 +1175,7 @@ def cmd_demo_experiment(args: argparse.Namespace, manager: ExperimentManager) ->
         strategy_id=strategy.id,
         spec_id=spec.id,
         data_source="local:data/raw/spy_daily.csv",
-        data_hash="demo_placeholder_data_hash_not_real_phase1e",
+        data_hash="demo_placeholder_data_hash_not_real",
         date_range_start=date(2010, 1, 4),
         date_range_end=date(2023, 12, 29),
         universe_realized=["SPY"],

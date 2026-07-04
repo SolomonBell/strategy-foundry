@@ -1,6 +1,6 @@
 # ExperimentManager — Public API Design
 
-**Phase 1C pre-implementation design document**
+*Pre-implementation design document.*
 
 *This document is written against the existing codebase: `src/core/models.py`, `src/core/enums.py`, and `src/database/experiment_store.py`. All field names, types, and enum values reference those files directly. No implementation code appears here.*
 

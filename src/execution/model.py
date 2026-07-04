@@ -7,9 +7,9 @@ Separates execution concerns from alpha generation, portfolio construction, risk
 management, and the LEAN compiler.  v1 scope: execution style, frequency, cost
 model, partial-fill handling, and minimum holding period.
 
-No LEAN integration in this phase.  No AlphaModel, PortfolioModel, or RiskModel
-coupling.  No StrategySpec modification.  No CLI wiring.  This module only
-defines the data model.
+No LEAN integration.  No AlphaModel, PortfolioModel, or RiskModel coupling.
+No StrategySpec modification.  No CLI wiring.  This module only defines the
+data model.
 
 Classes:
     ExecutionStyle             Enum of order execution algorithms.

@@ -244,7 +244,7 @@ When market data is available in the local parquet cache, the scoring engine com
 
 Every `StrategySpec` carries four date fields: `in_sample_start`, `in_sample_end`, `out_of_sample_start`, `out_of_sample_end`. The `AnalysisReport` includes these dates in `supporting_metrics` and references the out-of-sample period in the executive summary when a spec is available.
 
-Full walk-forward backtesting (running the strategy on the OOS period and reporting combined metrics) is planned for a future phase.
+Full walk-forward backtesting (running the strategy on the OOS period and reporting combined metrics) is not yet implemented.
 
 ---
 
