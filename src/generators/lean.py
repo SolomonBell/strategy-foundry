@@ -31,7 +31,7 @@ Mixed oscillator strategies (any combination of rsi_, hvol_, atr_, momentum_
 without SMA signals) generate a composite AND-entry / OR-exit on_data body.
 
 Stop-loss is noted as a placeholder comment only — full risk management
-wiring is planned for the LEANEngine Phase 3B integration.
+wiring is not yet implemented in the LEAN generator.
 """
 
 from __future__ import annotations

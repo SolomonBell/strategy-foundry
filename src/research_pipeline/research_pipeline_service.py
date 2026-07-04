@@ -1,4 +1,4 @@
-"""Research pipeline orchestrator — Phase 13E.
+"""Research pipeline orchestrator.
 
 Coordinates AIHypothesisService and AIResearchCandidateGenerationService into a
 single sequential pipeline:
@@ -207,7 +207,7 @@ class ResearchPipelineService:
         # re-converting to StrategySpec so both the candidate and spec are consistent.
         if candidate_result.candidate is not None and input.universe:
             candidate_result.candidate.portfolio_model.universe = list(input.universe)
-            # Phase 23C: also stamp universe_model so the adapter's priority order
+            # Stamp universe_model so the adapter's priority order
             # (universe_model > portfolio_model.universe) picks up the user's universe.
             if candidate_result.candidate.universe_model is not None:
                 um = candidate_result.candidate.universe_model

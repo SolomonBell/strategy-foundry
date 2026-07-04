@@ -1,6 +1,6 @@
 """AnalysisAgent — deterministic rule-based backtest analysis.
 
-Phase 5B: fully deterministic, no LLM calls, no online lookups.
+Fully deterministic, no LLM calls, no online lookups.
 
 Inputs:   StrategySpec (optional), BacktestExecutionResult, ScoringResult
 Outputs:  AnalysisReport

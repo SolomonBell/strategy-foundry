@@ -8,7 +8,7 @@ Checks covered:
   - Python version        (>= 3.11 required)
   - Docker installed      (docker --version)
   - Docker running        (docker info)
-  - lean CLI installed    (lean --version; WARN only — optional for Phase 3B)
+  - lean CLI installed    (lean --version; WARN only — optional for real backtesting)
   - git available         (git --version; WARN only)
   - Project root writable (os.access)
   - generated/ ignored    (git check-ignore)
@@ -170,13 +170,13 @@ def check_docker_running() -> CheckResult:
 
 
 def check_lean_installed() -> CheckResult:
-    """WARN (not FAIL) if lean-cli is absent — it is optional until Phase 3B."""
+    """WARN (not FAIL) if lean-cli is absent — required for real LEAN backtesting."""
     if shutil.which("lean") is None:
         return CheckResult(
             "lean CLI",
             CheckStatus.WARN,
             "Not installed",
-            "Required for Phase 3B backtesting. Install: pip install lean",
+            "Required for real LEAN backtesting. Install: pip install lean",
         )
     try:
         result = subprocess.run(

@@ -340,7 +340,7 @@ class ExperimentManager:
         """Return the raw metadata dict for the given experiment ID.
 
         Returns a plain dict, not a typed Experiment object.
-        Full deserialization to a typed model is a Phase 2 enhancement.
+        Full deserialization to a typed model is a planned enhancement.
 
         Raises:
             ValueError: If experiment_id is empty.

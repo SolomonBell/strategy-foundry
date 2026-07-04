@@ -260,7 +260,7 @@ Full walk-forward backtesting (running the strategy on the OOS period and report
 ### Setup
 
 ```bash
-git clone https://github.com/yourorg/strategy-foundry
+git clone https://github.com/SolomonBell/strategy-foundry
 cd strategy-foundry
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
@@ -299,44 +299,53 @@ Describe your trading idea in plain English. The platform implements it faithful
 ```bash
 # Simulated backtest (fast, no Docker required)
 python -m src.cli strategy-from-edge \
-  "Buy SPY when the 20-day return is positive and RSI is above 50. Exit when momentum turns negative." \
+  "Buy SPY when the 20-day momentum is positive. Exit when the 20-day momentum turns negative." \
   --universe SPY \
-  --provider claude
+  --provider claude \
+  --model claude-haiku-4-5-20251001
 
 # Real LEAN backtest
 python -m src.cli strategy-from-edge \
-  "Buy SPY when RSI crosses below 35. Exit when RSI recovers above 55." \
+  "Buy SPY when the 20-day momentum is positive. Exit when the 20-day momentum turns negative." \
   --universe SPY \
   --provider claude \
+  --model claude-haiku-4-5-20251001 \
   --backtest-mode real
 
 # Multi-symbol universe
 python -m src.cli strategy-from-edge \
   "Rank SPY, QQQ, TLT, and GLD by 3-month momentum. Hold the top 2." \
   --universe SPY QQQ TLT GLD \
-  --provider claude
+  --provider claude \
+  --model claude-haiku-4-5-20251001
 ```
 
 ### Research Campaign
 
-The platform autonomously generates and evaluates strategy candidates across multiple iterations.
+The platform autonomously generates and evaluates strategy candidates across multiple iterations,
+learning from failures to improve each subsequent iteration.
 
 ```bash
-# 10-iteration campaign
+# 5-iteration campaign with knowledge store and real LEAN backtesting
 python -m src.cli research-campaign \
-  "Find a momentum strategy for large-cap US equities with Sharpe > 0.5" \
+  "Find a robust high-Sharpe strategy for the risk_on_off universe. Emphasize robustness, sufficient trade count, low drawdown, benchmark outperformance, and walk-forward performance." \
+  --provider claude \
+  --model claude-haiku-4-5-20251001 \
+  --universe risk_on_off \
+  --iterations 5 \
+  --backtest-mode real \
+  --workspace-dir lean-workspace \
+  --execution-store-dir data/research_execution_results \
+  --campaign-store-dir data/research_campaigns \
+  --knowledge-store-dir data/research_knowledge
+
+# Simulated (no Docker required)
+python -m src.cli research-campaign \
+  "Find a momentum strategy for large-cap US equities" \
   --universe SPY QQQ IWM \
   --provider claude \
+  --model claude-haiku-4-5-20251001 \
   --iterations 10
-
-# With knowledge store (learns across iterations)
-python -m src.cli research-campaign \
-  "Find a low-drawdown trend strategy using ETFs" \
-  --universe SPY QQQ TLT GLD \
-  --provider claude \
-  --iterations 10 \
-  --backtest-mode real \
-  --knowledge-store-dir data/research_knowledge
 ```
 
 ### Other commands
@@ -354,25 +363,29 @@ python -m src.cli analyze-backtest results/execution_result.json --spec-path res
 ```
 Strategy from Edge
 
-Edge:        Buy SPY when the 20-day return is positive and RSI is above 50.
+Edge:        Buy SPY when the 20-day momentum is positive. Exit when the 20-day momentum turns negative.
 Universe:    SPY
 Provider:    claude
 Run ID:      a4c2f891-3b17-4d1e-8c55-7f9e0d2a1b3c
 
-Candidate:   spy-momentum-rsi-v1
-Strategy:    spy-20d-return-rsi50-trend
+Candidate:   spy-momentum-20d-v1
+Strategy:    spy-20d-momentum-trend
 Spec ID:     hyp-a4c2f891
 
 Backtest:    COMPLETED
-Sharpe:      0.8214
-CAGR:        11.34%
-Max DD:      14.72%
-Win Rate:    56.8%
-Score:       68.5 / 100  [PASS]
+Sharpe:      0.7841
+CAGR:        9.62%
+Max DD:      16.4%
+Win Rate:    54.3%
+Score:       63.5 / 100  [PASS]
 Assessment:  ADEQUATE
 
 Saved:       data/research_execution_results/a4c2f891-....json
 ```
+
+> **Note**: Results above are illustrative. Simulated mode produces deterministic synthetic
+> metrics; real LEAN mode computes from historical data. Past performance is not indicative
+> of future results and nothing here constitutes investment advice.
 
 ---
 
@@ -404,7 +417,7 @@ strategy-foundry/
 │   │   └── lean.py                     # C# LEAN algorithm code generator
 │   └── universe/
 │       └── catalog.py                  # Approved symbols and named baskets
-├── tests/                              # 5,468+ tests; zero LLM or network calls
+├── tests/                              # 5,500+ tests; zero LLM or network calls
 └── data/
     ├── cache/                          # Parquet files (market data)
     ├── research_execution_results/     # Per-run JSON records
@@ -416,7 +429,7 @@ strategy-foundry/
 
 ## Testing
 
-The test suite has **5,468 tests** covering every module, with zero LLM calls, zero network calls, and zero backtest execution in tests.
+The test suite has **5,500 tests** covering every module, with zero LLM calls, zero network calls, and zero backtest execution in tests.
 
 ```bash
 .venv/bin/pytest                  # full suite

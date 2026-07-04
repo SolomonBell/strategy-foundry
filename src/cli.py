@@ -1,13 +1,10 @@
 """Strategy Foundry command-line interface.
 
-Usage:
-    python -m src.cli [--experiments-dir DIR] COMMAND [args]
+Primary workflows:
+    strategy-from-edge    Translate a trading edge into a scored, backtested strategy
+    research-campaign     Autonomous multi-iteration strategy research with failure learning
 
-Commands:
-    create    Create a new experiment
-    list      List all stored experiment IDs
-    show ID   Display experiment metadata as JSON
-    help      Show this help message
+Run any command with --help for full argument documentation.
 """
 
 import argparse
@@ -1227,8 +1224,8 @@ def cmd_demo_experiment(args: argparse.Namespace, manager: ExperimentManager) ->
         name="sma-crossover-50-200-v1",
         hypothesis_id=hyp.id,
         spec_id=spec.id,
-        tags=["demo", "sma", "momentum", "phase-1e"],
-        notes="Phase 1E full-lifecycle demonstration. No real market data or trading.",
+        tags=["demo", "sma", "momentum"],
+        notes="Full-lifecycle demo experiment. No real market data or trading.",
     )
 
     manager.attach_research_note(exp.id, note)
@@ -1478,7 +1475,7 @@ def cmd_generate_lean_project(args: argparse.Namespace) -> int:
     print(
         "Next step: install lean-cli and run 'lean backtest' inside the project directory."
     )
-    print("Note: This project is not executable until connected to a LEAN engine (Phase 3B).")
+    print("Note: This project requires the lean CLI and Docker to execute real backtests.")
     return 0
 
 

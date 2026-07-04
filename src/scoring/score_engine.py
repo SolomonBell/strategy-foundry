@@ -1,6 +1,6 @@
 """ScoringEngine — converts BacktestExecutionResult metrics into a 0–100 score.
 
-Phase 5A: scoring only.  No AI, no online data fetches, no live trading.
+No AI, no online data fetches, no live trading.
 
 Score breakdown (100 pts max with benchmark, 90 pts max without):
   CAGR             25 pts  piecewise linear: 0 % → 10 %+
@@ -345,8 +345,8 @@ class ScoringEngine:
             benchmark_score = _piecewise_linear(excess_return_pct, _BP_BENCHMARK_EXCESS)
             if not outperformed:
                 warnings_out.append(
-                    f"Strategy underperformed benchmark {benchmark_symbol}: "
-                    f"excess return = {excess_return_pct:.2f}%"
+                    f"Underperformed {benchmark_symbol}: "
+                    f"excess return {excess_return_pct:+.2f}%"
                 )
         else:
             benchmark_score = _BENCHMARK_NEUTRAL

@@ -3,8 +3,8 @@
 Separates the alpha signal layer from portfolio construction, risk, and execution.
 v1 scope: weighted-sum composite factor score with entry and exit thresholds.
 
-Phase 18B adds HISTORICAL_VOLATILITY and ATR to the executable type set,
-promotes RSI to executable, and validates per-factor parameters.
+Supports HISTORICAL_VOLATILITY, ATR, and RSI as executable types
+alongside MOMENTUM, RETURN_LOOKBACK, and SMA_DISTANCE.
 
 No LEAN integration in this phase.  No StrategySpec coupling.  No CLI wiring.
 No Claude prompts modified.  This module only defines the data model.

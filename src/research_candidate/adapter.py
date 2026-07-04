@@ -1,22 +1,21 @@
-"""ResearchCandidate adapters — Phases 13B and 13C.
+"""ResearchCandidate adapters.
 
-Bridges the v2 research object model back into the existing executable
-pipeline:
+Bridges the research object model into the executable pipeline:
 
     ResearchCandidate
-    → ResearchCandidateToQuantDSLAdapter  → QuantStrategyDSL   (Phase 13B)
-    → ResearchCandidateToStrategySpecAdapter → StrategySpec     (Phase 13C)
+    → ResearchCandidateToQuantDSLAdapter  → QuantStrategyDSL
+    → ResearchCandidateToStrategySpecAdapter → StrategySpec
     → LEAN compiler → Backtest
 
-Phase 13B constraints:
+Adapter constraints:
   - Exactly one alpha factor.
   - Supported factor types: MOMENTUM, RETURN_LOOKBACK, SMA_DISTANCE.
   - ExecutionFrequency.DAILY only (QuantStrategyDSL v1 = "daily" rebalance).
   - Universe sourced from PortfolioModel.universe; falls back to ["SPY"] when empty.
   - Benchmark fixed to "SPY".
 
-Phase 13C:
-  - Pure composition of the two Phase 13B adapters.
+ResearchCandidateToStrategySpecAdapter:
+  - Pure composition of the two adapters above.
   - Contains no mapping logic of its own.
 
 Classes:
@@ -65,7 +64,7 @@ _DEFAULT_BENCHMARK: str = "SPY"
 def _resolve_universe(candidate: ResearchCandidate) -> list[str]:
     """Resolve the universe symbols in priority order.
 
-    1. candidate.universe_model.symbols  (Phase 23C — preferred)
+    1. candidate.universe_model.symbols  (preferred)
     2. candidate.portfolio_model.universe (legacy PortfolioModel field)
     3. ["SPY"]                            (final fallback)
     """
@@ -81,7 +80,7 @@ def _resolve_universe(candidate: ResearchCandidate) -> list[str]:
 def _resolve_benchmark(candidate: ResearchCandidate) -> str:
     """Resolve the benchmark in priority order.
 
-    1. candidate.universe_model.benchmark (Phase 23C — preferred)
+    1. candidate.universe_model.benchmark (preferred)
     2. First symbol of resolved universe
     3. "SPY"
     """
@@ -223,14 +222,14 @@ def _make_sizing_model(candidate: ResearchCandidate) -> PositionSizingModel:
 
 
 # ---------------------------------------------------------------------------
-# Phase 13C — ResearchCandidate → StrategySpec (full pipeline bridge)
+# ResearchCandidate → StrategySpec (full pipeline bridge)
 # ---------------------------------------------------------------------------
 
 
 class ResearchCandidateToStrategySpecAdapter:
     """Converts a ResearchCandidate directly to an executable StrategySpec.
 
-    Composes ResearchCandidateToQuantDSLAdapter (Phase 13B) and
+    Composes ResearchCandidateToQuantDSLAdapter and
     QuantDSLToStrategySpecAdapter without duplicating any mapping logic.
 
     Constructor arguments allow injecting custom adapter instances, which is

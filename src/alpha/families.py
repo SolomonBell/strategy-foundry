@@ -1,4 +1,4 @@
-"""Alpha factor family classification — Phase 18B.
+"""Alpha factor family classification.
 
 Maps each AlphaFactorType to a broad investment-thesis family.
 The mapping is deterministic: identical inputs always produce identical output.

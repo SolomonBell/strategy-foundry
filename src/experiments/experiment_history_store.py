@@ -1,6 +1,6 @@
 """Persistent JSON store for ExperimentHistory.
 
-Phase 6D: durable lineage storage. No LLMs, no backtests.
+Durable lineage storage. No LLMs, no backtests.
 
 Writes are atomic: the history is serialized to a sibling temp file first,
 then renamed over the target path so a crash or exception during serialization

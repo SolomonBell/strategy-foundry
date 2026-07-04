@@ -1,6 +1,6 @@
 """Experiment history and strategy lineage tracking.
 
-Phase 6C: deterministic, in-memory lineage graph. No LLMs, no backtests,
+Deterministic, in-memory lineage graph. No LLMs, no backtests,
 no mutation logic.
 
 Tracks how strategies evolve across experiment runs:

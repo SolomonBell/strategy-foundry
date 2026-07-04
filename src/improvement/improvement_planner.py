@@ -1,6 +1,6 @@
 """ImprovementPlanner — deterministic rule-based strategy improvement planner.
 
-Phase 5C: fully deterministic, no LLM calls, no online lookups.
+Fully deterministic, no LLM calls, no online lookups.
 
 Inputs:   StrategySpec (optional), BacktestExecutionResult, ScoringResult,
           AnalysisReport

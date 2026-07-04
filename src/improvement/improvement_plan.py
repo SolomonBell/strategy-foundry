@@ -1,6 +1,6 @@
 """ImprovementChange and ImprovementPlan — outputs of ImprovementPlanner.
 
-Phase 5C: deterministic, rule-based. No LLM calls, no live data.
+Deterministic, rule-based. No LLM calls, no live data.
 
 ImprovementPlan records structured, actionable changes to a StrategySpec
 produced by ImprovementPlanner. Each ImprovementChange points to a specific

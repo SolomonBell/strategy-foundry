@@ -1,6 +1,6 @@
 """StrategyMutator — applies ImprovementPlan changes to a StrategySpec.
 
-Phase 5D: deterministic, no LLM calls, no backtest execution.
+Deterministic, no LLM calls, no backtest execution.
 
 Inputs:   StrategySpec, ImprovementPlan
 Outputs:  MutationResult (contains a new mutated StrategySpec)

@@ -1,6 +1,6 @@
 """LeanDataManager — detects required LEAN data files before backtesting.
 
-Phase 3B.4: data detection only.  This module does NOT download data,
+Data detection only.  This module does NOT download data,
 call the QuantConnect API, or require credentials of any kind.
 
 LEAN data directory structure (equities, USA)
@@ -42,7 +42,7 @@ _FREQUENCY_TO_RESOLUTION: dict[str, str] = {
     "monthly": "daily",
 }
 
-# Only equities/usa are supported in Phase 3B.4.
+# Only equities/usa are supported.
 _DEFAULT_SECURITY_TYPE = "equity"
 _DEFAULT_MARKET = "usa"
 

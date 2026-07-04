@@ -1,7 +1,7 @@
 """ImprovementCycleOrchestrator — one-cycle deterministic improvement pipeline.
 
-Phase 5E: coordinates existing components in a single pass.
-Phase 6A: accepts injectable pipeline providers via constructor.
+Coordinates score → analyze → plan → mutate in a single pass.
+Accepts injectable pipeline providers for testing and extension.
 
 No backtesting, no LLM calls, no repeated loops.
 

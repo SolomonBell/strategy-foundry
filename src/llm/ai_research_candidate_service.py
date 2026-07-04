@@ -1,4 +1,4 @@
-"""AI ResearchCandidate generation service — Phase 13D.
+"""AI ResearchCandidate generation service.
 
 Orchestrates LLM-based ResearchCandidate generation followed by structural
 validation and full pipeline conversion to StrategySpec:

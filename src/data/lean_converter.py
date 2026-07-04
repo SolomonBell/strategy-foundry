@@ -1,6 +1,6 @@
 """LeanConverter — converts cached OHLCV DataFrames into LEAN daily equity ZIP files.
 
-Phase 4B: data conversion only.  This module does NOT download data,
+Data conversion only.  This module does NOT download data,
 call the QuantConnect API, or require credentials of any kind.
 
 LEAN daily equity format (source: QuantConnect/Lean Common/Util/LeanData.cs)

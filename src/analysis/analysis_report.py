@@ -1,6 +1,6 @@
 """AnalysisReport — structured output of a deterministic backtest analysis.
 
-Phase 5B: rule-based only.  No LLM calls, no online lookups.
+Rule-based only.  No LLM calls, no online lookups.
 """
 
 from __future__ import annotations

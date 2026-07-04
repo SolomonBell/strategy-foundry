@@ -1,6 +1,6 @@
 """Pluggable data-provider interface for Strategy Foundry.
 
-Phase 4A: detection + free-data download layer.  No QuantConnect paid data,
+Free-data download layer.  No QuantConnect paid data,
 no LEAN format conversion, no AI — just raw OHLCV into a local cache.
 
 Provider registry

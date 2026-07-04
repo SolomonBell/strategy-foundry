@@ -1,6 +1,6 @@
 """DataCache — local parquet cache for downloaded OHLCV market data.
 
-Phase 4A: raw OHLCV storage only.  No LEAN-format conversion.
+Raw OHLCV storage only.  No LEAN-format conversion.
 
 Cache layout (relative to cache_dir)
 --------------------------------------

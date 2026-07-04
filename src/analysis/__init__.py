@@ -1,8 +1,7 @@
 """Analysis layer for Strategy Foundry.
 
-Phase 5B: deterministic rule-based analysis.
-          AnalysisAgent converts BacktestExecutionResult + ScoringResult
-          into a structured AnalysisReport with human-readable findings.
+Deterministic rule-based analysis.  AnalysisAgent converts
+BacktestExecutionResult + ScoringResult into a structured AnalysisReport.
 """
 
 from .analysis_agent import AnalysisAgent

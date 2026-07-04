@@ -1,7 +1,7 @@
 """ExperimentRunner — full single-experiment pipeline.
 
-Phase 6B: coordinates BacktestRunner + ImprovementCycleOrchestrator.
-Phase 6E: optional ExperimentHistoryStore for lineage persistence.
+Coordinates BacktestRunner + ImprovementCycleOrchestrator.
+Optionally persists lineage via ExperimentHistoryStore.
 
 No autonomous looping, no LLMs, no repeated cycles.
 

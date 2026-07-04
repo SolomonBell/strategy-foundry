@@ -1,6 +1,6 @@
 """YahooFinanceProvider — free daily OHLCV data via yfinance.
 
-Phase 4A: download and normalize only.  No LEAN-format conversion.
+Download and normalize only.  No LEAN-format conversion.
 
 yfinance 1.4.x column contract (auto_adjust=False, multi_level_index=False)
 ---------------------------------------------------------------------------
