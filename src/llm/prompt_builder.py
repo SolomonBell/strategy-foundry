@@ -16,8 +16,11 @@ Builders defined here:
 
 Public helpers:
 
-    STRATEGY_FROM_EDGE_PREAMBLE              — Faithful-implementation directive text.
-    build_strategy_from_edge_hypothesis(edge) — Wrap a user edge in the preamble.
+    STRATEGY_FROM_EDGE_PREAMBLE                   — Faithful-implementation directive text.
+    _SUPPORTED_FACTOR_TYPES                        — Frozenset of LEAN-executable factor types.
+    _detect_mentioned_factors(edge)                — Detect signal families named in an edge.
+    _build_edge_signal_constraint(mentioned)       — Build per-edge exclusion constraint text.
+    build_strategy_from_edge_hypothesis(edge)      — Wrap a user edge with preamble + constraint.
 """
 
 from __future__ import annotations
@@ -557,40 +560,152 @@ class LLMPromptBuilder:
 STRATEGY_FROM_EDGE_PREAMBLE = """\
 ## User-Directed Strategy Implementation
 
-The user has described their specific trading edge below. You MUST implement it faithfully.
+Your task is TRANSLATION, not GENERATION. Implement the user's stated edge as closely as
+possible using the supported LEAN backtesting engine factor types.
 
-PRESERVATION RULES — do not violate any of these:
-- Do NOT replace the user's stated entry logic with different signals.
-- Do NOT replace the user's stated exit logic with different logic.
-- Preserve ALL named indicators (RSI, momentum, moving averages, ATR, etc.) exactly as stated.
-- Preserve ALL stated thresholds and parameter values where the user gave specific numbers.
-- Preserve the user's stated universe and position sizing intent where given.
-- Only infer implementation details the user has omitted (e.g., lookback periods when unstated).
+## Core Rule: Signal Fidelity
 
-EXAMPLES of faithful vs. unfaithful interpretation:
+Implement EXACTLY and ONLY the indicators the user described. Do NOT add any indicators,
+filters, or signals the user did not explicitly mention.
 
-  GOOD: User says "enter long when RSI crosses above 30" → implement RSI with that threshold.
-  BAD:  User says "enter long when RSI crosses above 30" → substitutes a momentum signal instead.
+  If the user describes momentum only → use ONE momentum factor.
+    Do NOT add RSI, ATR, historical_volatility, or sma_distance.
+  If the user describes RSI only → use ONE RSI factor.
+    Do NOT add momentum, ATR, or historical_volatility.
+  If the user describes momentum and RSI → use exactly those two factors.
+    Do NOT add ATR, historical_volatility, or sma_distance.
 
-  GOOD: User says "exit when momentum turns negative" → implement exit on negative momentum.
-  BAD:  User says "exit when momentum turns negative" → substitutes RSI overbought exit instead.
+This rule is non-negotiable. Adding uninvited indicators is the most common translation
+failure: it produces strategies that do not match the user's edge and often generate zero
+or very few trades.
+
+## Supported Factor Types (LEAN Engine)
+
+Only these factor types are executable in the backtesting engine:
+
+  momentum           — N-day price momentum; direction=positive enters when trending up
+  return_lookback    — N-day total return; equivalent to momentum; use one, not both
+  sma_distance       — distance of price from its N-day simple moving average
+  rsi                — relative strength index; parameters: oversold (default 30), overbought (default 70)
+  historical_volatility — realized N-day volatility; direction=negative reduces high-vol exposure
+  atr                — average true range; useful as a regime filter
+
+Do NOT use: volatility, mean_reversion, volume_surprise — these are research-only types
+that will not execute and will produce zero trades.
+
+## Implementation Rules
+
+1. Factor count must equal the number of signals the user described.
+   One signal in the edge → exactly one factor in alpha_model.factors.
+   Two signals → exactly two factors.
+2. Never add factors, oscillators, or filters the user did not explicitly name.
+3. If the user provides a specific threshold or lookback period, use it exactly.
+4. Default lookbacks when not stated: momentum=252, rsi=14, historical_volatility=20, atr=20.
+5. Set entry_threshold and exit_threshold to generate at least 10-20 trades in a 5-year backtest.
+   Overly restrictive thresholds cause zero or very few trades, making the result meaningless.
+   Recommended ranges:
+     momentum / return_lookback: entry_threshold in [0.0, 0.25], exit_threshold in [-0.05, 0.15]
+     rsi composite entry_threshold: around 0.45-0.55, with oversold=30 and overbought=70
+
+## Examples
+
+CORRECT — momentum-only edge:
+  User: "Buy SPY when 20-day momentum is positive. Exit when momentum turns negative."
+  → ONE momentum factor, lookback=20, entry_threshold=0.0, exit_threshold=-0.05
+  → Do NOT add RSI, ATR, or volatility. The user described momentum only.
+
+INCORRECT — adding uninvited signals (do not do this):
+  User: "Buy SPY when 20-day momentum is positive."
+  → momentum + RSI     ← WRONG: RSI was not mentioned by the user
+  → momentum + ATR     ← WRONG: ATR was not mentioned by the user
+
+CORRECT — RSI-only edge:
+  User: "Enter long when RSI drops below 30. Exit when RSI recovers above 60."
+  → ONE rsi factor, lookback=14, parameters.oversold=30, parameters.overbought=60
+  → Do NOT add momentum. The user described RSI only.
 
 ## User's Trading Edge Description
 
 """
 
+_SUPPORTED_FACTOR_TYPES: frozenset[str] = frozenset(
+    {
+        "momentum",
+        "return_lookback",
+        "sma_distance",
+        "rsi",
+        "historical_volatility",
+        "atr",
+    }
+)
+
+# Each entry: (keywords_tuple, factor_type).  Order matters — first match wins per type.
+_EDGE_SIGNAL_PATTERNS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("momentum",), "momentum"),
+    (("rsi", "relative strength index", "relative strength"), "rsi"),
+    (("sma", "simple moving average", "moving average"), "sma_distance"),
+    (("historical volatility", "hist vol", "realized vol"), "historical_volatility"),
+    (("atr", "average true range", "true range"), "atr"),
+    (("return lookback", "lookback return"), "return_lookback"),
+)
+
+
+def _detect_mentioned_factors(edge_description: str) -> list[str]:
+    """Return supported factor types explicitly named in the edge description.
+
+    Performs case-insensitive substring matching against known signal keywords.
+    Each factor type appears at most once in the returned list.
+    """
+    edge_lower = edge_description.lower()
+    mentioned: list[str] = []
+    seen: set[str] = set()
+    for keywords, factor_type in _EDGE_SIGNAL_PATTERNS:
+        if factor_type not in seen and any(kw in edge_lower for kw in keywords):
+            mentioned.append(factor_type)
+            seen.add(factor_type)
+    return mentioned
+
+
+def _build_edge_signal_constraint(mentioned_factors: list[str]) -> str:
+    """Build an edge-specific constraint block listing which factor types to exclude.
+
+    Returns an empty string when no signal families were detected so that the
+    static preamble rules alone apply.
+    """
+    if not mentioned_factors:
+        return ""
+
+    factor_count = len(mentioned_factors)
+    factor_str = " and ".join(mentioned_factors)
+    excluded = sorted(_SUPPORTED_FACTOR_TYPES - set(mentioned_factors))
+
+    lines = [
+        "## Edge-Specific Signal Constraint",
+        "",
+        f"The user described a {factor_str}-based strategy.",
+        f"Implement EXACTLY {factor_count} factor(s): {factor_str}.",
+    ]
+    if excluded:
+        lines.append(
+            f"Do NOT add any of these uninvited factor types: {', '.join(excluded)}."
+        )
+    lines.extend(["", ""])
+    return "\n".join(lines)
+
 
 def build_strategy_from_edge_hypothesis(edge_description: str) -> str:
     """Wrap a user-stated trading edge in a faithful-implementation preamble.
 
-    The returned string is passed as the hypothesis to the existing research
-    pipeline.  The preamble instructs the LLM to preserve the user's exact
-    entry/exit logic and named indicators rather than inventing a different strategy.
+    Detects which signal families the user mentioned and injects an edge-specific
+    exclusion constraint listing all uninvited factor types to avoid.  The user's
+    edge appears verbatim at the end.
 
     Args:
         edge_description: The user's natural-language description of their trading edge.
 
     Returns:
-        Preamble + edge_description, ready to be used as a pipeline hypothesis.
+        Preamble + edge-specific constraint + edge_description.
     """
-    return STRATEGY_FROM_EDGE_PREAMBLE + edge_description
+    mentioned = _detect_mentioned_factors(edge_description)
+    signal_constraint = _build_edge_signal_constraint(mentioned)
+    return STRATEGY_FROM_EDGE_PREAMBLE + signal_constraint + edge_description
