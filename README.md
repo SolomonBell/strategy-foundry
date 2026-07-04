@@ -515,7 +515,3 @@ The following are planned enhancements, not existing features.
 - **Explainable AI reasoning** — surface the LLM's reasoning chain alongside the generated strategy
 
 ---
-
-## License
-
-MIT — see `LICENSE` for details.
