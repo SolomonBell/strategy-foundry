@@ -36,16 +36,16 @@ Both workflows share the same pipeline: `ResearchCandidate → Repair → Valida
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────────────┐
-│                      CLI Layer                        │
+┌────────────────────────────────────────────────────────┐
+│                      CLI Layer                         │
 │  strategy-from-edge   research-campaign   research-demo│
-└────────────────────┬─────────────────────────────────┘
+└────────────────────┬───────────────────────────────────┘
                      │
                      ▼
-┌──────────────────────────────────────────────────────┐
+┌───────────────────────────────────────────────────────┐
 │              ResearchDemoRunner                       │
 │   ResearchExecutionService  +  ResearchExecutionStore │
-└────────────┬─────────────────────────────────────────┘
+└────────────┬──────────────────────────────────────────┘
              │
    ┌─────────▼──────────┐
    │  Stage 1: LLM      │  ← LLMPromptBuilder + ClaudeProvider / MockProvider
