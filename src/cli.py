@@ -58,8 +58,16 @@ _DEFAULT_CLAUDE_MODEL: str = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-4-5
 # ---------------------------------------------------------------------------
 
 
+class _ResearchParser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        parsed = super().parse_args(args, namespace)
+        if hasattr(parsed, "backtest_mode") and parsed.backtest_mode is None:
+            parsed.backtest_mode = "simulated" if parsed.provider == "mock" else "real"
+        return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ResearchParser(
         prog="python -m src.cli",
         description="Strategy Foundry — experiment management CLI",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -229,7 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--frequency",
         default="daily",
         metavar="FREQ",
-        help="Bar frequency: daily, weekly, monthly (default: daily)",
+        help="US equities: daily, weekly, monthly, 1m, 5m, 15m, 30m, 1h",
     )
     fetch_data_p.add_argument(
         "--cache-dir",
@@ -243,6 +251,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Re-download even if cached data already exists",
     )
+
+    from src.market_commands import configure
+    configure(subparsers)
+
+    batch = subparsers.add_parser("sync-data", help="Resume a multi-symbol Yahoo download")
+    batch.add_argument("symbols", nargs="*", help="Space-separated ticker symbols")
+    batch.add_argument("--symbols-file", type=Path, help="One ticker per line")
+    batch.add_argument("--start", required=True)
+    batch.add_argument("--end", required=True)
+    batch.add_argument("--frequency", default="daily")
+    batch.add_argument("--cache-dir", default="data/cache")
+    batch.add_argument("--force", action="store_true")
 
     # convert-data
     convert_data_p = subparsers.add_parser(
@@ -268,6 +288,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FREQ",
         help="Bar frequency (default: daily; only daily is supported for LEAN conversion)",
     )
+
+    convert_data_p.add_argument("--price-basis", choices=["vendor", "adjusted"], default="vendor",
+                                help="Use Yahoo OHLC or scale OHLC with adjusted close")
 
     # data-check
     data_check_p = subparsers.add_parser(
@@ -596,11 +619,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ai_exp_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help="Backtest engine to use: simulated (fast, synthetic metrics) or real "
-             "(requires lean CLI + Docker). Default: simulated",
+             "(requires lean CLI + Docker). Default: simulated for mock, real for Claude",
     )
     ai_exp_p.add_argument(
         "--store-dir",
@@ -682,11 +705,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ai_batch_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help="Backtest engine to use: simulated (fast, synthetic metrics) or real "
-             "(requires lean CLI + Docker). Default: simulated",
+             "(requires lean CLI + Docker). Default: simulated for mock, real for Claude",
     )
     ai_batch_p.add_argument(
         "--store-dir",
@@ -841,12 +864,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     research_demo_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help=(
             "Backtest engine: simulated (fast, synthetic metrics) or real "
-            "(requires lean CLI + Docker). Default: simulated"
+            "(requires lean CLI + Docker). Default: simulated for mock, real for Claude"
         ),
     )
 
@@ -929,12 +952,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     research_campaign_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help=(
             "Backtest engine: simulated (fast, synthetic metrics) or real "
-            "(requires lean CLI + Docker). Default: simulated"
+            "(requires lean CLI + Docker). Default: simulated for mock, real for Claude"
         ),
     )
     research_campaign_p.add_argument(
@@ -988,12 +1011,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sfe_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help=(
             "Backtest engine: simulated (fast, synthetic metrics) or real "
-            "(requires lean CLI + Docker). Default: simulated"
+            "(requires lean CLI + Docker). Default: simulated for mock, real for Claude"
         ),
     )
     sfe_p.add_argument(
@@ -1019,6 +1042,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # help (explicit subcommand — same as --help but friendlier)
+    for command in (ai_exp_p, ai_batch_p, rpr_p, research_demo_p, research_campaign_p, sfe_p):
+        command.add_argument("--extended-universe", action="store_true",
+                             help="Also approve requested tickers from examples/us-watchlist.txt for this run")
+
     subparsers.add_parser("help", help="Show this help message and exit")
 
     return parser
@@ -1638,7 +1665,7 @@ def cmd_fetch_data(args: argparse.Namespace) -> int:
     from datetime import date as _date
 
     from src.data import DataCache, get_provider
-    from src.data.providers import MarketDataRequest, available_providers
+    from src.data.providers import MarketDataRequest
 
     # Parse dates
     try:
@@ -1660,48 +1687,20 @@ def cmd_fetch_data(args: argparse.Namespace) -> int:
         print(f"Error: Invalid request — {exc}", file=sys.stderr)
         return 1
 
-    # Check cache first (unless --force)
-    cache = DataCache(Path(args.cache_dir))
-    if cache.exists(request) and not args.force:
-        cached_df = cache.load(request)
-        cached_path = cache.cache_path_for_request(request)
-        print(f"Loaded {request.symbol} {request.frequency} data from cache")
-        print(f"Rows:  {len(cached_df)}")
-        print(f"Cache: {cached_path}")
-        return 0
-
-    # Get provider
+    from src.data.sync import sync
     try:
         provider = get_provider(args.provider)
-    except ValueError as exc:
-        avail = available_providers()
-        print(f"Error: {exc}", file=sys.stderr)
-        print(f"Available providers: {avail}", file=sys.stderr)
-        return 1
-
-    if not provider.supports(request):
-        print(
-            f"Error: provider {args.provider!r} does not support "
-            f"frequency={args.frequency!r}",
-            file=sys.stderr,
-        )
-        return 1
-
-    # Download
-    print(f"Downloading {request.symbol} {request.frequency} data "
-          f"({request.start_date} – {request.end_date}) via {provider.provider_name}…")
-    try:
-        df = provider.fetch(request)
+        cache = DataCache(Path(args.cache_dir))
+        data, missing, hit = sync(cache, request, provider, args.force)
     except Exception as exc:
-        print(f"Error: Download failed — {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
-
-    # Save to cache
-    cache_path = cache.save(df, request)
-
-    print(f"Downloaded {request.symbol} {request.frequency} data")
-    print(f"Rows:  {len(df)}")
-    print(f"Cache: {cache_path}")
+    print(f"{'Cached' if hit else 'Downloaded'} {request.symbol} {request.frequency}")
+    print(f"Rows: {len(data)} | {data.index.min()} to {data.index.max()}")
+    print(f"Cache: {cache.cache_path_for_request(request)}")
+    if missing:
+        print(f"Partial history: {missing} missing bars. No prices were invented.", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -1725,7 +1724,13 @@ def cmd_convert_data(args: argparse.Namespace) -> int:
 
     symbol = args.symbol.upper()
     cache = DataCache(Path(args.cache_dir))
-    cache_path = cache.cache_path(symbol, args.frequency)
+    try:
+        if args.frequency != "daily":
+            raise ValueError("LEAN equity conversion requires daily bars")
+        cache_path = cache.cache_path(symbol, args.frequency)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     if not cache_path.exists():
         print(
@@ -1739,15 +1744,20 @@ def cmd_convert_data(args: argparse.Namespace) -> int:
         )
         return 1
 
-    df = pd.read_parquet(cache_path)
+    from src.data.prices import prepare_daily
     workspace_dir = Path(args.workspace_dir)
-
     try:
+        basis = getattr(args, "price_basis", "vendor")
+        factors = workspace_dir / "data/equity/usa/factor_files"
+        if basis == "adjusted" and any(factors.glob(f"{symbol.lower()}.*")):
+            raise ValueError("Use a separate workspace without factor files for adjusted bars")
+        df = prepare_daily(pd.read_parquet(cache_path), adjusted=basis == "adjusted")
         output_path = LeanConverter().convert_daily_equity(df, symbol, workspace_dir)
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, OSError) as exc:
         print(f"Error: Conversion failed — {exc}", file=sys.stderr)
         return 1
 
+    print(f"Price basis: {basis}. Ensure LEAN does not apply corporate actions twice.")
     print(f"Converted {symbol} {args.frequency} → LEAN format")
     print(f"Rows:    {len(df)}")
     print(f"Output:  {output_path}")
@@ -1860,16 +1870,18 @@ def cmd_score_backtest(args: argparse.Namespace) -> int:
     # Resolve benchmark return
     benchmark_return_pct = args.benchmark_return
 
-    if benchmark_return_pct is None and spec_for_score is not None:
+    if execution_result.engine_name == "simulated" and benchmark_return_pct is None:
+        print("Synthetic results. Automatic market comparison skipped.", file=sys.stderr)
+    elif benchmark_return_pct is None and spec_for_score is not None:
         benchmark_return_pct = compute_benchmark_return(
             symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
             start_date=spec_for_score.in_sample_start,
-            end_date=spec_for_score.out_of_sample_end,
+            end_date=spec_for_score.in_sample_end,
         )
         if benchmark_return_pct is None:
             print(
-                f"Warning: No cached data for {benchmark_symbol}; "
+                f"Warning: No complete adjusted history for {benchmark_symbol}; "
                 "benchmark comparison skipped.",
                 file=sys.stderr,
             )
@@ -1985,16 +1997,18 @@ def cmd_analyze_backtest(args: argparse.Namespace) -> int:
 
     # --- Resolve benchmark return ---
     benchmark_return_pct = args.benchmark_return
-    if benchmark_return_pct is None and spec is not None:
+    if execution_result.engine_name == "simulated" and benchmark_return_pct is None:
+        print("Synthetic results. Automatic market comparison skipped.", file=sys.stderr)
+    elif benchmark_return_pct is None and spec is not None:
         benchmark_return_pct = compute_benchmark_return(
             symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
             start_date=spec.in_sample_start,
-            end_date=spec.out_of_sample_end,
+            end_date=spec.in_sample_end,
         )
         if benchmark_return_pct is None:
             print(
-                f"Warning: No cached data for {benchmark_symbol}; "
+                f"Warning: No complete adjusted history for {benchmark_symbol}; "
                 "benchmark comparison skipped.",
                 file=sys.stderr,
             )
@@ -2126,16 +2140,18 @@ def cmd_plan_improvements(args: argparse.Namespace) -> int:
 
     # --- Resolve benchmark return ---
     benchmark_return_pct = args.benchmark_return
-    if benchmark_return_pct is None and spec is not None:
+    if execution_result.engine_name == "simulated" and benchmark_return_pct is None:
+        print("Synthetic results. Automatic market comparison skipped.", file=sys.stderr)
+    elif benchmark_return_pct is None and spec is not None:
         benchmark_return_pct = compute_benchmark_return(
             symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
             start_date=spec.in_sample_start,
-            end_date=spec.out_of_sample_end,
+            end_date=spec.in_sample_end,
         )
         if benchmark_return_pct is None:
             print(
-                f"Warning: No cached data for {benchmark_symbol}; "
+                f"Warning: No complete adjusted history for {benchmark_symbol}; "
                 "benchmark comparison skipped.",
                 file=sys.stderr,
             )
@@ -3410,6 +3426,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if getattr(args, "extended_universe", False):
+        from src.universe.catalog import with_watchlist
+        try:
+            with with_watchlist(_resolve_cli_universe(args.universe)):
+                return _dispatch(parser, args)
+        except (OSError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    return _dispatch(parser, args)
+
+
+def _dispatch(parser, args):
+    if getattr(args, "backtest_mode", None) == "simulated":
+        print("SIMULATED — synthetic metrics only. No market data was backtested.", file=sys.stderr)
     if args.command is None or args.command == "help":
         parser.print_help()
         return 0
@@ -3429,6 +3459,28 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_backtest_engines()
     if args.command == "run-backtest":
         return cmd_run_backtest(args)
+    if hasattr(args, "market_command"):
+        return args.market_command(args)
+    if args.command == "sync-data":
+        import json as _json
+        from datetime import date as _date
+        from src.data import get_provider
+        from src.data.sync import bulk
+        try:
+            symbols = list(args.symbols)
+            if args.symbols_file:
+                symbols += args.symbols_file.read_text().splitlines()
+            if not any(s.strip() for s in symbols):
+                raise ValueError("Specify at least one symbol or --symbols-file")
+            failed = False
+            for row in bulk(symbols, _date.fromisoformat(args.start), _date.fromisoformat(args.end),
+                            args.cache_dir, get_provider("yahoo"), frequency=args.frequency, force=args.force):
+                print(_json.dumps(row), flush=True)
+                failed |= row["status"] in ("failed", "partial")
+            return int(failed)
+        except (OSError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
     if args.command == "fetch-data":
         return cmd_fetch_data(args)
     if args.command == "convert-data":

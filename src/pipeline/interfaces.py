@@ -18,13 +18,12 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
-from src.analysis.analysis_report import AnalysisReport
-from src.backtesting.results import BacktestExecutionResult
-from src.improvement.improvement_plan import ImprovementPlan
-from src.improvement.strategy_mutator import MutationResult
-from src.scoring.score_engine import ScoringResult
-
 if TYPE_CHECKING:
+    from src.analysis.analysis_report import AnalysisReport
+    from src.backtesting.results import BacktestExecutionResult
+    from src.improvement.improvement_plan import ImprovementPlan
+    from src.improvement.strategy_mutator import MutationResult
+    from src.scoring.score_engine import ScoringResult
     from src.core.models import StrategySpec
 
 

@@ -1,128 +1,68 @@
-"""DataCache — local parquet cache for downloaded OHLCV market data.
-
-Raw OHLCV storage only.  No LEAN-format conversion.
-
-Cache layout (relative to cache_dir)
---------------------------------------
-    <cache_dir>/
-      daily/
-        SPY.parquet
-        QQQ.parquet
-      weekly/
-        SPY.parquet
-
-Usage
------
-    from src.data.cache import DataCache
-    from src.data.providers import MarketDataRequest
-
-    cache = DataCache(Path("data/cache"))
-    if not cache.exists(request):
-        df = provider.fetch(request)
-        cache.save(df, request)
-    df = cache.load(request)
-"""
+"""Validated local OHLCV storage. A file alone is never proof of coverage."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pandas as pd
 
-from src.data.providers import MarketDataRequest
+from src.data.providers import (
+    SUPPORTED_FREQUENCIES,
+    MarketDataRequest,
+    checked_symbol,
+    validate_bars,
+)
+from src.data.sessions import missing, select
 
 
 class DataCache:
-    """Local parquet-based cache for OHLCV market data.
-
-    Each (symbol, frequency) pair maps to one ``.parquet`` file.  The cache
-    stores the full DataFrame as-is; no date-range clipping is performed on
-    read.  Use ``save()`` to overwrite a stale cache entry.
-
-    Args:
-        cache_dir: Root directory for cached files.  Subdirectories for each
-                   frequency are created automatically on first write.
-    """
-
     def __init__(self, cache_dir: Path) -> None:
-        self._cache_dir = Path(cache_dir)
-
-    @property
-    def cache_dir(self) -> Path:
-        return self._cache_dir
-
-    # ------------------------------------------------------------------
-    # Path helpers
-    # ------------------------------------------------------------------
+        self.cache_dir = Path(cache_dir)
 
     def cache_path(self, symbol: str, frequency: str = "daily") -> Path:
-        """Return the parquet file path for *symbol* / *frequency*.
-
-        The path is ``<cache_dir>/<frequency>/<SYMBOL>.parquet``.
-
-        Args:
-            symbol:    Ticker (case-insensitive; stored upper-cased).
-            frequency: Bar frequency string (e.g. "daily").
-
-        Returns:
-            Absolute Path object (file may not exist yet).
-        """
-        return self._cache_dir / frequency / f"{symbol.upper()}.parquet"
+        if frequency not in SUPPORTED_FREQUENCIES:
+            raise ValueError("Unsupported bar frequency")
+        return self.cache_dir / frequency / f"{checked_symbol(symbol)}.parquet"
 
     def cache_path_for_request(self, request: MarketDataRequest) -> Path:
-        """Convenience wrapper: derive cache path from a MarketDataRequest."""
         return self.cache_path(request.symbol, request.frequency)
 
-    # ------------------------------------------------------------------
-    # Cache operations
-    # ------------------------------------------------------------------
+    def read_all(self, request):
+        path = self.cache_path_for_request(request)
+        if not path.is_file():
+            return None
+        frame = pd.read_parquet(path)
+        validate_bars(frame, request.frequency)
+        return frame.sort_index()
 
     def exists(self, request: MarketDataRequest) -> bool:
-        """Return True if a cached parquet file exists for *request*.
-
-        Note: existence does not guarantee the cached date range covers the
-        request's date range.  Use ``load()`` and inspect the index if you
-        need range validation.
-        """
-        return self.cache_path_for_request(request).exists()
-
-    def save(self, df: pd.DataFrame, request: MarketDataRequest) -> Path:
-        """Write *df* to the cache as a parquet file.
-
-        Creates intermediate directories if they do not exist.  Overwrites
-        any existing cache file for the same (symbol, frequency) pair.
-
-        Args:
-            df:      OHLCV DataFrame to cache.
-            request: Identifies the (symbol, frequency) cache slot.
-
-        Returns:
-            Path of the written parquet file.
-        """
-        path = self.cache_path_for_request(request)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        df.to_parquet(path)
-        return path
+        return self.load(request) is not None
 
     def load(self, request: MarketDataRequest) -> pd.DataFrame | None:
-        """Load and return the cached DataFrame for *request*, or None.
-
-        Returns:
-            DataFrame if the cache file exists, None otherwise.
-        """
-        path = self.cache_path_for_request(request)
-        if not path.exists():
+        frame = self.read_all(request)
+        if frame is None or len(missing(frame, request)):
             return None
-        return pd.read_parquet(path)
+        return select(frame, request)
+
+    def save(self, df: pd.DataFrame, request: MarketDataRequest) -> Path:
+        """Atomically replace a symbol's complete stored history, which can have gaps."""
+        validate_bars(df, request.frequency)
+        path = self.cache_path_for_request(request)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            temp = Path(f.name)
+        try:
+            df.sort_index().to_parquet(temp)
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+        return path
 
     def delete(self, request: MarketDataRequest) -> bool:
-        """Delete the cached file for *request*.
-
-        Returns:
-            True if the file existed and was deleted, False if it was absent.
-        """
-        path = self.cache_path_for_request(request)
-        if path.exists():
-            path.unlink()
-            return True
-        return False
+        try:
+            self.cache_path_for_request(request).unlink()
+        except FileNotFoundError:
+            return False
+        return True

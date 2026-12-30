@@ -518,6 +518,7 @@ def _write_cache(tmp_path: Path, symbol: str, prices: list[float], start: str) -
             "open":  prices,
             "high":  [p * 1.01 for p in prices],
             "low":   [p * 0.99 for p in prices],
+            "adj_close": prices,
             "close": prices,
             "volume": [1_000_000] * len(prices),
         },
@@ -529,13 +530,13 @@ def _write_cache(tmp_path: Path, symbol: str, prices: list[float], start: str) -
 
 def test_compute_benchmark_return_basic(tmp_path):
     _write_cache(tmp_path, "SPY", [100.0, 110.0, 120.0], "2020-01-02")
-    result = compute_benchmark_return("SPY", tmp_path, "2020-01-01", "2020-12-31")
+    result = compute_benchmark_return("SPY", tmp_path, "2020-01-01", "2020-01-06")
     assert result == pytest.approx(20.0)
 
 
 def test_compute_benchmark_return_negative(tmp_path):
     _write_cache(tmp_path, "SPY", [200.0, 180.0, 160.0], "2020-01-02")
-    result = compute_benchmark_return("SPY", tmp_path, "2020-01-01", "2020-12-31")
+    result = compute_benchmark_return("SPY", tmp_path, "2020-01-01", "2020-01-06")
     assert result == pytest.approx(-20.0)
 
 
@@ -547,7 +548,7 @@ def test_compute_benchmark_return_missing_cache(tmp_path):
 def test_compute_benchmark_return_date_filter(tmp_path):
     _write_cache(tmp_path, "SPY", [100.0, 110.0, 120.0, 130.0, 140.0], "2020-01-02")
     # Only last three rows fall in range — 120 → 140 = +16.67%
-    result = compute_benchmark_return("SPY", tmp_path, "2020-01-06", "2020-12-31")
+    result = compute_benchmark_return("SPY", tmp_path, "2020-01-06", "2020-01-08")
     assert result == pytest.approx((140.0 - 120.0) / 120.0 * 100.0, rel=1e-4)
 
 
@@ -560,11 +561,11 @@ def test_compute_benchmark_return_single_row_in_range_returns_none(tmp_path):
 
 def test_compute_benchmark_return_string_dates(tmp_path):
     _write_cache(tmp_path, "SPY", [100.0, 150.0], "2020-01-02")
-    result = compute_benchmark_return("SPY", tmp_path, "2020-01-01", "2020-12-31")
+    result = compute_benchmark_return("SPY", tmp_path, "2020-01-01", "2020-01-03")
     assert result == pytest.approx(50.0)
 
 
 def test_compute_benchmark_return_case_insensitive(tmp_path):
     _write_cache(tmp_path, "SPY", [100.0, 200.0], "2020-01-02")
-    result = compute_benchmark_return("spy", tmp_path, "2020-01-01", "2020-12-31")
+    result = compute_benchmark_return("spy", tmp_path, "2020-01-01", "2020-01-03")
     assert result == pytest.approx(100.0)

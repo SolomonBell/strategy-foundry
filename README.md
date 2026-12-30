@@ -236,7 +236,7 @@ When an angle produces hard failures, `get_diverse_angle()` skips it for subsequ
 
 ## Benchmark Comparison
 
-When market data is available in the local parquet cache, the scoring engine computes the benchmark's total return over the backtest's in-sample period and stores `benchmark_return_pct`, `excess_return_pct`, and `outperformed_benchmark` on the `ScoringResult`. The analysis report includes a benchmark assessment section regardless of data availability.
+When adjusted closes cover every in-sample session in the local daily cache, the scoring engine computes the benchmark's total return over the backtest's in-sample period and stores `benchmark_return_pct`, `excess_return_pct`, and `outperformed_benchmark` on the `ScoringResult`. The analysis report includes a benchmark assessment section regardless of data availability.
 
 ---
 
@@ -283,8 +283,12 @@ lean init          # creates lean.json
 
 ### Fetch market data
 
+See the [local market data guide](docs/data-upgrade.md) for resumable downloads, intraday bars, independent price checks, historical membership audits and a 262-symbol watchlist. Use the offline baseline to exercise actual prices without Claude or Docker. Mock research commands are synthetic. Selecting Claude may incur API charges and defaults to real LEAN execution.
+
+
 ```bash
 python -m src.cli fetch-data SPY --start 2015-01-01 --end 2024-12-31
+python -m src.cli baseline SPY --start 2015-01-01 --end 2024-12-31
 python -m src.cli convert-data SPY --workspace-dir lean-workspace
 ```
 
@@ -301,8 +305,7 @@ Describe your trading idea in plain English. The platform implements it faithful
 python -m src.cli strategy-from-edge \
   "Buy SPY when the 20-day momentum is positive. Exit when the 20-day momentum turns negative." \
   --universe SPY \
-  --provider claude \
-  --model claude-haiku-4-5-20251001
+  --provider mock --backtest-mode simulated
 
 # Real LEAN backtest
 python -m src.cli strategy-from-edge \
@@ -343,8 +346,7 @@ python -m src.cli research-campaign \
 python -m src.cli research-campaign \
   "Find a momentum strategy for large-cap US equities" \
   --universe SPY QQQ IWM \
-  --provider claude \
-  --model claude-haiku-4-5-20251001 \
+  --provider mock --backtest-mode simulated \
   --iterations 10
 ```
 

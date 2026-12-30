@@ -352,7 +352,9 @@ class ResearchExecutionService:
         # kwargs; DefaultScoreProvider and all production implementations pass
         # them through to ScoringEngine.score().
         benchmark_return_pct: float | None = None
-        if strategy_spec is not None and self._cache_dir:
+        if execution_result.engine_name == "simulated":
+            warnings.append("Synthetic metrics. Automatic benchmark comparison disabled.")
+        elif strategy_spec is not None and self._cache_dir:
             from src.scoring.score_engine import compute_benchmark_return
             benchmark_return_pct = compute_benchmark_return(
                 self._benchmark_symbol,

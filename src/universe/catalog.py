@@ -15,6 +15,9 @@ Public API:
 from __future__ import annotations
 
 import copy
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
 
 from src.universe.model import UniverseModel
 
@@ -98,9 +101,29 @@ _CATALOG: dict[str, UniverseModel] = _build_catalog()
 # ---------------------------------------------------------------------------
 
 
+_EXTRA = ContextVar("extra_symbols", default=frozenset())
+
+
+@contextmanager
+def with_watchlist(symbols):
+    """Allow only explicitly requested watchlist additions for this execution."""
+    from src.data.providers import checked_symbol
+    source = Path(__file__).resolve().parents[2] / "examples" / "us-watchlist.txt"
+    watchlist = {checked_symbol(line) for line in source.read_text().splitlines() if line.strip()}
+    requested = frozenset(checked_symbol(s) for s in symbols)
+    unknown = requested - watchlist - _ALL_APPROVED
+    if unknown:
+        raise ValueError(f"Outside extended watchlist: {sorted(unknown)}")
+    token = _EXTRA.set(requested - _ALL_APPROVED)
+    try:
+        yield
+    finally:
+        _EXTRA.reset(token)
+
+
 def approved_symbols() -> set[str]:
     """Return the set of all approved ticker symbols (uppercase)."""
-    return set(_ALL_APPROVED)
+    return set(_ALL_APPROVED | _EXTRA.get())
 
 
 def approved_universes() -> dict[str, UniverseModel]:
@@ -142,10 +165,10 @@ def validate_symbols(symbols: list[str]) -> list[str]:
     """
     errors: list[str] = []
     for s in symbols:
-        if s.strip().upper() not in _ALL_APPROVED:
+        if s.strip().upper() not in approved_symbols():
             errors.append(
                 f"symbol {s!r} is not in the approved universe catalog; "
-                f"use one of: {sorted(_ALL_APPROVED)}"
+                f"use one of: {sorted(approved_symbols())}"
             )
     return errors
 
@@ -177,11 +200,11 @@ def resolve_universe_choice(choice: str | list[str]) -> UniverseModel:
             return copy.deepcopy(_CATALOG[lower])
         # Case-insensitive single-symbol lookup
         upper = stripped.upper()
-        if upper in _ALL_APPROVED:
+        if upper in approved_symbols():
             return UniverseModel.create_single_symbol(upper)
         raise ValueError(
             f"Unknown universe choice {choice!r}: not a catalog basket name "
-            f"({sorted(_CATALOG)}) and not an approved symbol ({sorted(_ALL_APPROVED)})"
+            f"({sorted(_CATALOG)}) and not an approved symbol ({sorted(approved_symbols())})"
         )
 
     # List of symbols

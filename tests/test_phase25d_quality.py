@@ -302,7 +302,7 @@ class TestBenchmarkFromCache:
 
         dates = pd.date_range(start=start, end=end, freq="B")
         prices = [100.0 + i * 0.5 for i in range(len(dates))]  # steadily rising
-        df = pd.DataFrame({"close": prices}, index=dates)
+        df = pd.DataFrame({"close": prices, "adj_close": prices}, index=dates)
         df.to_parquet(spy_path)
         return tmp_path / "cache"
 

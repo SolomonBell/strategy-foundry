@@ -24,7 +24,6 @@ from datetime import date
 
 import pandas as pd
 
-
 # ---------------------------------------------------------------------------
 # OHLCV column contract
 # ---------------------------------------------------------------------------
@@ -33,7 +32,7 @@ REQUIRED_OHLCV_COLUMNS: frozenset[str] = frozenset({"open", "high", "low", "clos
 OPTIONAL_OHLCV_COLUMNS: frozenset[str] = frozenset({"adj_close"})
 ALL_OHLCV_COLUMNS: frozenset[str] = REQUIRED_OHLCV_COLUMNS | OPTIONAL_OHLCV_COLUMNS
 
-SUPPORTED_FREQUENCIES: frozenset[str] = frozenset({"daily", "weekly", "monthly"})
+SUPPORTED_FREQUENCIES: frozenset[str] = frozenset({"daily", "weekly", "monthly", "1m", "5m", "15m", "30m", "1h"})
 
 
 def validate_ohlcv_dataframe(df: pd.DataFrame) -> None:
@@ -84,7 +83,7 @@ class MarketDataRequest:
         if not self.symbol or not self.symbol.strip():
             raise ValueError("symbol must not be empty")
         # Coerce symbol to upper-case (frozen dataclass needs object.__setattr__)
-        object.__setattr__(self, "symbol", self.symbol.strip().upper())
+        object.__setattr__(self, "symbol", checked_symbol(self.symbol))
         if self.start_date > self.end_date:
             raise ValueError(
                 f"start_date ({self.start_date}) must be <= end_date ({self.end_date})"
@@ -178,3 +177,43 @@ def get_provider(name: str) -> BaseDataProvider:
 def available_providers() -> list[str]:
     """Return the sorted list of registered provider names."""
     return sorted(_PROVIDER_REGISTRY)
+
+
+def checked_symbol(symbol: str) -> str:
+    """Require a single ticker, including class shares and index symbols."""
+    import re
+    symbol = symbol.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9^][A-Z0-9.=_^-]{0,31}", symbol):
+        raise ValueError("Invalid symbol")
+    return symbol
+
+
+def validate_bars(df, frequency="daily"):
+    import numpy as np
+
+    from src.data.sessions import INTRADAY, periods
+    validate_ohlcv_dataframe(df)
+    idx = df.index
+    if not isinstance(idx, pd.DatetimeIndex) or idx.hasnans or not df.columns.is_unique:
+        raise ValueError("Invalid time index or duplicate columns")
+    if frequency in INTRADAY:
+        if str(idx.tz) != "UTC":
+            raise ValueError("Intraday bars must be in UTC")
+    elif idx.tz or not idx.equals(idx.normalize()):
+        raise ValueError("Daily and coarser bars must have naive date labels")
+    if periods(idx, frequency).has_duplicates:
+        raise ValueError("Duplicate bar timestamp or period")
+    cols = ["open", "high", "low", "close"]
+    if "adj_close" in df:
+        cols.append("adj_close")
+    values = df[cols + ["volume"]]
+    if not all(pd.api.types.is_numeric_dtype(t) for t in values.dtypes):
+        raise ValueError("OHLCV must be numeric")
+    if not np.isfinite(values.to_numpy(dtype=float, na_value=np.nan)).all():
+        raise ValueError("Missing or nonfinite bar")
+    if (df[cols] <= 0).any().any() or (df.volume < 0).any():
+        raise ValueError("Invalid price or volume")
+    if (df.high < df[["open","close","low"]].max(axis=1)).any() or (
+        df.low > df[["open","close"]].min(axis=1)
+    ).any():
+        raise ValueError("Invalid OHLC range")
