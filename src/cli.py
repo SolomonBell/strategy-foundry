@@ -58,8 +58,16 @@ _DEFAULT_CLAUDE_MODEL: str = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-4-5
 # ---------------------------------------------------------------------------
 
 
+class _ResearchParser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        parsed = super().parse_args(args, namespace)
+        if hasattr(parsed, "backtest_mode") and parsed.backtest_mode is None:
+            parsed.backtest_mode = "simulated" if parsed.provider == "mock" else "real"
+        return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ResearchParser(
         prog="python -m src.cli",
         description="Strategy Foundry — experiment management CLI",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -277,6 +285,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FREQ",
         help="Bar frequency (default: daily; only daily is supported for LEAN conversion)",
     )
+
+    convert_data_p.add_argument("--price-basis", choices=["vendor", "adjusted"], default="vendor",
+                                help="Use Yahoo OHLC or scale OHLC with adjusted close")
 
     # data-check
     data_check_p = subparsers.add_parser(
@@ -605,11 +616,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ai_exp_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help="Backtest engine to use: simulated (fast, synthetic metrics) or real "
-             "(requires lean CLI + Docker). Default: simulated",
+             "(requires lean CLI + Docker). Default: simulated for mock, real for Claude",
     )
     ai_exp_p.add_argument(
         "--store-dir",
@@ -691,11 +702,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ai_batch_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help="Backtest engine to use: simulated (fast, synthetic metrics) or real "
-             "(requires lean CLI + Docker). Default: simulated",
+             "(requires lean CLI + Docker). Default: simulated for mock, real for Claude",
     )
     ai_batch_p.add_argument(
         "--store-dir",
@@ -850,12 +861,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     research_demo_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help=(
             "Backtest engine: simulated (fast, synthetic metrics) or real "
-            "(requires lean CLI + Docker). Default: simulated"
+            "(requires lean CLI + Docker). Default: simulated for mock, real for Claude"
         ),
     )
 
@@ -938,12 +949,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     research_campaign_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help=(
             "Backtest engine: simulated (fast, synthetic metrics) or real "
-            "(requires lean CLI + Docker). Default: simulated"
+            "(requires lean CLI + Docker). Default: simulated for mock, real for Claude"
         ),
     )
     research_campaign_p.add_argument(
@@ -997,12 +1008,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sfe_p.add_argument(
         "--backtest-mode",
-        default="simulated",
+        default=None,
         choices=["simulated", "real"],
         dest="backtest_mode",
         help=(
             "Backtest engine: simulated (fast, synthetic metrics) or real "
-            "(requires lean CLI + Docker). Default: simulated"
+            "(requires lean CLI + Docker). Default: simulated for mock, real for Claude"
         ),
     )
     sfe_p.add_argument(
@@ -1706,7 +1717,13 @@ def cmd_convert_data(args: argparse.Namespace) -> int:
 
     symbol = args.symbol.upper()
     cache = DataCache(Path(args.cache_dir))
-    cache_path = cache.cache_path(symbol, args.frequency)
+    try:
+        if args.frequency != "daily":
+            raise ValueError("LEAN equity conversion requires daily bars")
+        cache_path = cache.cache_path(symbol, args.frequency)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     if not cache_path.exists():
         print(
@@ -1720,15 +1737,20 @@ def cmd_convert_data(args: argparse.Namespace) -> int:
         )
         return 1
 
-    df = pd.read_parquet(cache_path)
+    from src.data.prices import prepare_daily
     workspace_dir = Path(args.workspace_dir)
-
     try:
+        basis = getattr(args, "price_basis", "vendor")
+        factors = workspace_dir / "data/equity/usa/factor_files"
+        if basis == "adjusted" and any(factors.glob(f"{symbol.lower()}.*")):
+            raise ValueError("Use a separate workspace without factor files for adjusted bars")
+        df = prepare_daily(pd.read_parquet(cache_path), adjusted=basis == "adjusted")
         output_path = LeanConverter().convert_daily_equity(df, symbol, workspace_dir)
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, OSError) as exc:
         print(f"Error: Conversion failed — {exc}", file=sys.stderr)
         return 1
 
+    print(f"Price basis: {basis}. Ensure LEAN does not apply corporate actions twice.")
     print(f"Converted {symbol} {args.frequency} → LEAN format")
     print(f"Rows:    {len(df)}")
     print(f"Output:  {output_path}")
@@ -3391,6 +3413,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if getattr(args, "backtest_mode", None) == "simulated":
+        print("SIMULATED — synthetic metrics only. No market data was backtested.", file=sys.stderr)
     if args.command is None or args.command == "help":
         parser.print_help()
         return 0

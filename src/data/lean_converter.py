@@ -31,6 +31,7 @@ Usage
 from __future__ import annotations
 
 import zipfile
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 
 import pandas as pd
@@ -122,8 +123,14 @@ def write_lean_daily_zip(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     csv_content = _df_to_lean_csv(df)
     inner_name = f"{symbol.lower()}.csv"
-    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(inner_name, csv_content)
+    with NamedTemporaryFile(dir=output_path.parent, delete=False) as tmp:
+        temp = Path(tmp.name)
+    try:
+        with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(inner_name, csv_content)
+        temp.replace(output_path)
+    finally:
+        temp.unlink(missing_ok=True)
     return output_path
 
 

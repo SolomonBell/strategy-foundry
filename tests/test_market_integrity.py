@@ -85,3 +85,53 @@ def test_duplicate(tmp_path):
 )
 def test_import_independent_of_order(module):
     subprocess.run([sys.executable, "-c", "import " + module], check=True)
+
+
+def test_research_modes():
+    from src.cli import build_parser
+
+    parser = build_parser()
+    args = ["strategy-from-edge", "buy SPY"]
+    assert parser.parse_args(args).backtest_mode == "simulated"
+    args += ["--provider", "claude"]
+    assert parser.parse_args(args).backtest_mode == "real"
+    assert (
+        parser.parse_args(args + ["--backtest-mode", "simulated"]).backtest_mode
+        == "simulated"
+    )
+
+
+def test_adjusted_export(tmp_path):
+    from src.cli import main
+    from zipfile import ZipFile
+
+    req = MarketDataRequest("SPY", date(2024, 7, 2), date(2024, 7, 5))
+    data = bars(["2024-07-02", "2024-07-03", "2024-07-05"])
+    cache = DataCache(tmp_path)
+    cache.save(data, req)
+    args = [
+        "convert-data",
+        "SPY",
+        "--cache-dir",
+        str(tmp_path),
+        "--workspace-dir",
+        str(tmp_path),
+        "--price-basis",
+        "adjusted",
+    ]
+    assert main(args) == 0
+    path = tmp_path / "data/equity/usa/daily/spy.zip"
+    with ZipFile(path) as z:
+        assert (
+            z.read("spy.csv").splitlines()[0]
+            == b"20240702 00:00,900000,918000,882000,900000,200"
+        )
+    before = path.read_bytes()
+    cache.save(data.drop(data.index[1]), req)
+    assert main(args) == 1 and path.read_bytes() == before
+    assert main(args + ["--frequency", "weekly"]) == 1
+    cache.save(data, req)
+    factors = path.parent.parent / "factor_files"
+    factors.mkdir()
+    (factors / "spy.csv").touch()
+    assert main(args) == 1
