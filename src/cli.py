@@ -252,6 +252,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Re-download even if cached data already exists",
     )
 
+    from src.market_commands import configure
+    configure(subparsers)
+
     batch = subparsers.add_parser("sync-data", help="Resume a multi-symbol Yahoo download")
     batch.add_argument("symbols", nargs="*", help="Space-separated ticker symbols")
     batch.add_argument("--symbols-file", type=Path, help="One ticker per line")
@@ -1039,6 +1042,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # help (explicit subcommand — same as --help but friendlier)
+    for command in (ai_exp_p, ai_batch_p, rpr_p, research_demo_p, research_campaign_p, sfe_p):
+        command.add_argument("--extended-universe", action="store_true",
+                             help="Also approve requested tickers from examples/us-watchlist.txt for this run")
+
     subparsers.add_parser("help", help="Show this help message and exit")
 
     return parser
@@ -1863,7 +1870,9 @@ def cmd_score_backtest(args: argparse.Namespace) -> int:
     # Resolve benchmark return
     benchmark_return_pct = args.benchmark_return
 
-    if benchmark_return_pct is None and spec_for_score is not None:
+    if execution_result.engine_name == "simulated" and benchmark_return_pct is None:
+        print("Synthetic results. Automatic market comparison skipped.", file=sys.stderr)
+    elif benchmark_return_pct is None and spec_for_score is not None:
         benchmark_return_pct = compute_benchmark_return(
             symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
@@ -1988,7 +1997,9 @@ def cmd_analyze_backtest(args: argparse.Namespace) -> int:
 
     # --- Resolve benchmark return ---
     benchmark_return_pct = args.benchmark_return
-    if benchmark_return_pct is None and spec is not None:
+    if execution_result.engine_name == "simulated" and benchmark_return_pct is None:
+        print("Synthetic results. Automatic market comparison skipped.", file=sys.stderr)
+    elif benchmark_return_pct is None and spec is not None:
         benchmark_return_pct = compute_benchmark_return(
             symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
@@ -2129,7 +2140,9 @@ def cmd_plan_improvements(args: argparse.Namespace) -> int:
 
     # --- Resolve benchmark return ---
     benchmark_return_pct = args.benchmark_return
-    if benchmark_return_pct is None and spec is not None:
+    if execution_result.engine_name == "simulated" and benchmark_return_pct is None:
+        print("Synthetic results. Automatic market comparison skipped.", file=sys.stderr)
+    elif benchmark_return_pct is None and spec is not None:
         benchmark_return_pct = compute_benchmark_return(
             symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
@@ -3413,6 +3426,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if getattr(args, "extended_universe", False):
+        from src.universe.catalog import with_watchlist
+        try:
+            with with_watchlist(_resolve_cli_universe(args.universe)):
+                return _dispatch(parser, args)
+        except (OSError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    return _dispatch(parser, args)
+
+
+def _dispatch(parser, args):
     if getattr(args, "backtest_mode", None) == "simulated":
         print("SIMULATED — synthetic metrics only. No market data was backtested.", file=sys.stderr)
     if args.command is None or args.command == "help":
@@ -3434,6 +3459,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_backtest_engines()
     if args.command == "run-backtest":
         return cmd_run_backtest(args)
+    if hasattr(args, "market_command"):
+        return args.market_command(args)
     if args.command == "sync-data":
         import json as _json
         from datetime import date as _date
