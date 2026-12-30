@@ -1865,11 +1865,11 @@ def cmd_score_backtest(args: argparse.Namespace) -> int:
             symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
             start_date=spec_for_score.in_sample_start,
-            end_date=spec_for_score.out_of_sample_end,
+            end_date=spec_for_score.in_sample_end,
         )
         if benchmark_return_pct is None:
             print(
-                f"Warning: No cached data for {benchmark_symbol}; "
+                f"Warning: No complete adjusted history for {benchmark_symbol}; "
                 "benchmark comparison skipped.",
                 file=sys.stderr,
             )
@@ -1990,11 +1990,11 @@ def cmd_analyze_backtest(args: argparse.Namespace) -> int:
             symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
             start_date=spec.in_sample_start,
-            end_date=spec.out_of_sample_end,
+            end_date=spec.in_sample_end,
         )
         if benchmark_return_pct is None:
             print(
-                f"Warning: No cached data for {benchmark_symbol}; "
+                f"Warning: No complete adjusted history for {benchmark_symbol}; "
                 "benchmark comparison skipped.",
                 file=sys.stderr,
             )
@@ -2131,11 +2131,11 @@ def cmd_plan_improvements(args: argparse.Namespace) -> int:
             symbol=benchmark_symbol,
             cache_dir=args.cache_dir,
             start_date=spec.in_sample_start,
-            end_date=spec.out_of_sample_end,
+            end_date=spec.in_sample_end,
         )
         if benchmark_return_pct is None:
             print(
-                f"Warning: No cached data for {benchmark_symbol}; "
+                f"Warning: No complete adjusted history for {benchmark_symbol}; "
                 "benchmark comparison skipped.",
                 file=sys.stderr,
             )

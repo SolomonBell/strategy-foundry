@@ -25,9 +25,10 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from src.backtesting.results import BacktestExecutionResult
+if TYPE_CHECKING:
+    from src.backtesting.results import BacktestExecutionResult
 
 
 # ---------------------------------------------------------------------------
@@ -59,55 +60,36 @@ def _piecewise_linear(value: float, breakpoints: list[tuple[float, float]]) -> f
 
 
 def compute_benchmark_return(
-    symbol: str,
-    cache_dir: str | Path,
-    start_date: date | str,
-    end_date: date | str,
+    symbol: str, cache_dir: str | Path, start_date: date | str, end_date: date | str,
+    *, adjusted: bool = True,
 ) -> float | None:
-    """Compute total return (%) for *symbol* from the local parquet cache.
+    """Close-to-close return in percent over a complete XNYS window.
 
-    Reads the DataCache daily parquet file and computes
-    (last_close − first_close) / first_close × 100 over the given date range.
-
-    Args:
-        symbol:     Ticker symbol (e.g. "SPY").
-        cache_dir:  Root directory of the DataCache.
-        start_date: First date of the period (inclusive).
-        end_date:   Last date of the period (inclusive).
-
-    Returns:
-        Total return as a float percentage, or None if the cache file is
-        missing or the date range contains fewer than two rows.
+    Use dividend/split-adjusted prices unless price return is explicitly requested.
+    Missing sessions or invalid values disable the comparison rather than shortening it.
     """
+    import numpy as np
     import pandas as pd
-
     from src.data.cache import DataCache
+    from src.data.sessions import expected
 
-    if isinstance(start_date, str):
-        start_date = date.fromisoformat(start_date)
-    if isinstance(end_date, str):
-        end_date = date.fromisoformat(end_date)
-
-    cache = DataCache(Path(cache_dir))
-    cache_path = cache.cache_path(symbol.upper(), "daily")
-    if not cache_path.exists():
+    path = DataCache(Path(cache_dir)).cache_path(symbol)
+    column = "adj_close" if adjusted else "close"
+    try:
+        sessions = expected(start_date, end_date)
+        if len(sessions) < 2 or not path.is_file():
+            return None
+        frame = pd.read_parquet(path)
+        idx = frame.index
+        if (column not in frame or not isinstance(idx, pd.DatetimeIndex)
+                or idx.has_duplicates or idx.hasnans or idx.tz is not None):
+            return None
+        values = frame[column].reindex(sessions).to_numpy(dtype=float, na_value=np.nan)
+        if not np.isfinite(values).all() or (values <= 0).any():
+            return None
+        return float((values[-1] / values[0] - 1) * 100)
+    except (ValueError, OSError, TypeError, OverflowError):
         return None
-
-    df = pd.read_parquet(cache_path)
-    if "close" not in df.columns:
-        return None
-
-    mask = (df.index.date >= start_date) & (df.index.date <= end_date)
-    df_range = df.loc[mask]
-    if len(df_range) < 2:
-        return None
-
-    first_close = float(df_range["close"].iloc[0])
-    last_close = float(df_range["close"].iloc[-1])
-    if first_close == 0.0:
-        return None
-
-    return ((last_close - first_close) / first_close) * 100.0
 
 
 # ---------------------------------------------------------------------------

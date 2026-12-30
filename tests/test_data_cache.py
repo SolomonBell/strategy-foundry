@@ -17,7 +17,7 @@ def _make_request(symbol: str = "SPY", frequency: str = "daily") -> MarketDataRe
     return MarketDataRequest(
         symbol=symbol,
         start_date=date(2015, 1, 5),
-        end_date=date(2022, 12, 30),
+        end_date=date(2015, 1, 9),
         frequency=frequency,
     )
 
@@ -160,7 +160,7 @@ def test_save_different_frequencies_different_files(tmp_path):
     req_daily = _make_request(frequency="daily")
     req_weekly = _make_request(frequency="weekly")
     cache.save(_make_ohlcv_df(), req_daily)
-    cache.save(_make_ohlcv_df(), req_weekly)
+    cache.save(_make_ohlcv_df(1), req_weekly)
     assert cache.cache_path_for_request(req_daily) != cache.cache_path_for_request(req_weekly)
 
 
@@ -196,6 +196,7 @@ def test_load_roundtrip_columns(tmp_path):
 def test_load_roundtrip_row_count(tmp_path):
     cache = DataCache(tmp_path)
     req = _make_request()
+    req = MarketDataRequest("SPY", date(2015, 1, 5), date(2015, 1, 13))
     df = _make_ohlcv_df(rows=7)
     cache.save(df, req)
     loaded = cache.load(req)
@@ -222,8 +223,9 @@ def test_load_roundtrip_index_name(tmp_path):
 
 def test_load_roundtrip_weekly(tmp_path):
     cache = DataCache(tmp_path)
-    req = _make_request(frequency="weekly")
+    req = MarketDataRequest("SPY", date(2015, 1, 5), date(2015, 1, 30), frequency="weekly")
     df = _make_ohlcv_df(rows=4)
+    df.index = pd.date_range("2015-01-05", periods=4, freq="W-MON")
     cache.save(df, req)
     loaded = cache.load(req)
     assert len(loaded) == 4
