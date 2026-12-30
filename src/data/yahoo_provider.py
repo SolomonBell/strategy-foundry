@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from src.data.sessions import INTRADAY
+
 import pandas as pd
 
 from src.data.providers import (
@@ -46,6 +48,7 @@ _INTERVAL_MAP: dict[str, str] = {
     "daily":   "1d",
     "weekly":  "1wk",
     "monthly": "1mo",
+    **{key:key for key in INTRADAY},
 }
 
 
@@ -93,6 +96,8 @@ class YahooFinanceProvider(BaseDataProvider):
         # yfinance end is exclusive — add one day to make our end_date inclusive
         end_exclusive = request.end_date + timedelta(days=1)
 
+        if request.frequency == "1m" and (request.end_date-request.start_date).days >= 7:
+            raise ValueError("Use at most seven calendar days for one-minute data")
         raw = yf.download(
             request.symbol,
             start=request.start_date.isoformat(),
@@ -101,6 +106,8 @@ class YahooFinanceProvider(BaseDataProvider):
             auto_adjust=False,
             multi_level_index=False,
             progress=False,
+            threads=False,
+            timeout=20,
         )
 
         if raw.empty:
@@ -110,6 +117,12 @@ class YahooFinanceProvider(BaseDataProvider):
             )
 
         df = _normalize(raw)
+        if request.frequency in INTRADAY:
+            if df.index.tz is None:
+                raise ValueError("Intraday timestamps must include a timezone")
+            df.index = df.index.tz_convert("UTC")
+        elif df.index.tz is not None:
+            df.index = df.index.tz_localize(None)
         validate_ohlcv_dataframe(df)
         return df
 

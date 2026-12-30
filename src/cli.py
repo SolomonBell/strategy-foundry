@@ -229,7 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--frequency",
         default="daily",
         metavar="FREQ",
-        help="Bar frequency: daily, weekly, monthly (default: daily)",
+        help="US equities: daily, weekly, monthly, 1m, 5m, 15m, 30m, 1h",
     )
     fetch_data_p.add_argument(
         "--cache-dir",
@@ -243,6 +243,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Re-download even if cached data already exists",
     )
+
+    batch = subparsers.add_parser("sync-data", help="Resume a multi-symbol Yahoo download")
+    batch.add_argument("symbols", nargs="*", help="Space-separated ticker symbols")
+    batch.add_argument("--symbols-file", type=Path, help="One ticker per line")
+    batch.add_argument("--start", required=True)
+    batch.add_argument("--end", required=True)
+    batch.add_argument("--frequency", default="daily")
+    batch.add_argument("--cache-dir", default="data/cache")
+    batch.add_argument("--force", action="store_true")
 
     # convert-data
     convert_data_p = subparsers.add_parser(
@@ -1638,7 +1647,7 @@ def cmd_fetch_data(args: argparse.Namespace) -> int:
     from datetime import date as _date
 
     from src.data import DataCache, get_provider
-    from src.data.providers import MarketDataRequest, available_providers
+    from src.data.providers import MarketDataRequest
 
     # Parse dates
     try:
@@ -1660,48 +1669,20 @@ def cmd_fetch_data(args: argparse.Namespace) -> int:
         print(f"Error: Invalid request — {exc}", file=sys.stderr)
         return 1
 
-    # Check cache first (unless --force)
-    cache = DataCache(Path(args.cache_dir))
-    if cache.exists(request) and not args.force:
-        cached_df = cache.load(request)
-        cached_path = cache.cache_path_for_request(request)
-        print(f"Loaded {request.symbol} {request.frequency} data from cache")
-        print(f"Rows:  {len(cached_df)}")
-        print(f"Cache: {cached_path}")
-        return 0
-
-    # Get provider
+    from src.data.sync import sync
     try:
         provider = get_provider(args.provider)
-    except ValueError as exc:
-        avail = available_providers()
-        print(f"Error: {exc}", file=sys.stderr)
-        print(f"Available providers: {avail}", file=sys.stderr)
-        return 1
-
-    if not provider.supports(request):
-        print(
-            f"Error: provider {args.provider!r} does not support "
-            f"frequency={args.frequency!r}",
-            file=sys.stderr,
-        )
-        return 1
-
-    # Download
-    print(f"Downloading {request.symbol} {request.frequency} data "
-          f"({request.start_date} – {request.end_date}) via {provider.provider_name}…")
-    try:
-        df = provider.fetch(request)
+        cache = DataCache(Path(args.cache_dir))
+        data, missing, hit = sync(cache, request, provider, args.force)
     except Exception as exc:
-        print(f"Error: Download failed — {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
-
-    # Save to cache
-    cache_path = cache.save(df, request)
-
-    print(f"Downloaded {request.symbol} {request.frequency} data")
-    print(f"Rows:  {len(df)}")
-    print(f"Cache: {cache_path}")
+    print(f"{'Cached' if hit else 'Downloaded'} {request.symbol} {request.frequency}")
+    print(f"Rows: {len(data)} | {data.index.min()} to {data.index.max()}")
+    print(f"Cache: {cache.cache_path_for_request(request)}")
+    if missing:
+        print(f"Partial history: {missing} missing bars. No prices were invented.", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -3429,6 +3410,26 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_backtest_engines()
     if args.command == "run-backtest":
         return cmd_run_backtest(args)
+    if args.command == "sync-data":
+        import json as _json
+        from datetime import date as _date
+        from src.data import get_provider
+        from src.data.sync import bulk
+        try:
+            symbols = list(args.symbols)
+            if args.symbols_file:
+                symbols += args.symbols_file.read_text().splitlines()
+            if not any(s.strip() for s in symbols):
+                raise ValueError("Specify at least one symbol or --symbols-file")
+            failed = False
+            for row in bulk(symbols, _date.fromisoformat(args.start), _date.fromisoformat(args.end),
+                            args.cache_dir, get_provider("yahoo"), frequency=args.frequency, force=args.force):
+                print(_json.dumps(row), flush=True)
+                failed |= row["status"] in ("failed", "partial")
+            return int(failed)
+        except (OSError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
     if args.command == "fetch-data":
         return cmd_fetch_data(args)
     if args.command == "convert-data":
