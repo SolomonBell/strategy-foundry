@@ -1,0 +1,67 @@
+"""Shared command and dashboard study entry point."""
+
+from datetime import date
+from pathlib import Path
+from src.data.cache import DataCache
+from .portfolio import panel
+from .compare import compare
+from .search import learner, candidates
+from .scenarios import bootstrap
+
+
+def study(
+    cache_dir,
+    symbols,
+    start,
+    end,
+    benchmark="SPY",
+    holdings=2,
+    style="both",
+    rebalance=21,
+    train=504,
+    test=126,
+    cost=5.0,
+    trials=6,
+    paths=1000,
+    seed=42,
+):
+    if (
+        not isinstance(symbols, list)
+        or not 1 <= len(symbols) <= 500
+        or not all(isinstance(s, str) for s in symbols)
+    ):
+        raise ValueError("Provide 1–500 tickers")
+    if not all(
+        type(v) == int for v in (holdings, rebalance, train, test, trials, paths, seed)
+    ) or type(cost) not in (float, int):
+        raise ValueError("Invalid numeric settings")
+    if (
+        not 21 <= test <= 1260
+        or not 126 <= train <= 5040
+        or not 1 <= rebalance <= 252
+        or not 0 <= cost <= 1000
+    ):
+        raise ValueError("Check windows, rebalance interval and costs")
+    a, b = date.fromisoformat(start), date.fromisoformat(end)
+    if a >= b or (b - a).days > 15000:
+        raise ValueError("Use a study between 1 day and 41 years")
+    prices, ref = panel(DataCache(Path(cache_dir)), symbols, benchmark, a, b)
+    rules = candidates(len(prices.columns), holdings, style, rebalance)
+    result = compare(prices, ref, rules, train, test, cost, learner(trials))
+    result["scenarios"] = bootstrap(result, paths=paths, seed=seed)
+    result["settings"] = dict(
+        symbols=list(prices.columns),
+        benchmark=benchmark.upper(),
+        start=start,
+        end=end,
+        train=train,
+        test=test,
+        cost=cost,
+        holdings=holdings,
+        rebalance=rebalance,
+        trials=trials,
+        paths=paths,
+        seed=seed,
+        style=style,
+    )
+    return result

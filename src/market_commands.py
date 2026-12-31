@@ -7,6 +7,9 @@ from pathlib import Path
 
 
 def configure(subparsers):
+    from src.lab.cli import configure as configure_lab
+
+    configure_lab(subparsers)
     check = subparsers.add_parser(
         "compare-data", help="Check vendor closes against a separate daily source"
     )
