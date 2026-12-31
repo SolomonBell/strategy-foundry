@@ -2,16 +2,21 @@
 
 import numpy as np
 from .portfolio import Rule
+from .styles import EXTRA
 
 
 def candidates(n, holdings, style="both", rebalance=21, lookback=0):
-    if not 1 <= holdings <= n or style not in {"both", "momentum", "reversal"}:
+    if not 1 <= holdings <= n or style not in {"both", "momentum", "reversal", *EXTRA}:
         raise ValueError("Select valid holdings and strategy family")
+    if style == "pairs" and (n != 2 or holdings != 2):
+        raise ValueError("Pairs require exactly two assets and two holdings")
+    if style in EXTRA and lookback == 1:
+        raise ValueError("Lookback too short")
     styles = ["momentum", "reversal"] if style == "both" else [style]
     return [
         Rule(days, k, rebalance, s)
         for s in styles
-        for k in ([holdings] if lookback else sorted({1, holdings}))
+        for k in ([holdings] if lookback or style == "pairs" else sorted({1, holdings}))
         for days in ([lookback] if lookback else (21, 63, 126))
     ]
 

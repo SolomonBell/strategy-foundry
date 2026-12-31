@@ -31,7 +31,9 @@ def configure(parser):
     cmd.add_argument("--benchmark", default="SPY")
     cmd.add_argument("--cache-dir", default="data/cache")
     cmd.add_argument(
-        "--style", choices=["momentum", "reversal", "both"], default="both"
+        "--style",
+        choices=["momentum", "reversal", "both", "pairs", "mean_reversion", "factor"],
+        default="both",
     )
     cmd.add_argument("--cost", type=float, default=5.0, help="Basis points per side")
     cmd.add_argument(

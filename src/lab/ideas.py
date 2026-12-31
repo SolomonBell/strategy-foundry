@@ -5,7 +5,10 @@ import re
 
 FAMILIES = {
     "momentum": r"momentum|trend following",
-    "reversal": r"reversal|mean[- ]reversion|buy the dip",
+    "reversal": r"reversal|buy the dip",
+    "mean_reversion": r"mean[- ]reversion",
+    "pairs": r"pairs?(?: trading)?",
+    "factor": r"(?:multi[- ]?)?factor(?: investing)?",
 }
 
 
@@ -98,7 +101,7 @@ def draft(text, available):
         ("cost", r"(\d+(?:\.\d+)?)\s*(?:bps|basis points)", float),
         (
             "lookback",
-            r"(\d+)[ -](?:trading )?(?:days?|sessions?)\s+(?:lookback|momentum|reversal|mean)",
+            r"(\d+)[ -](?:trading )?(?:days?|sessions?)\s+(?:lookback|momentum|reversal|mean|pairs|factor)",
             int,
         ),
         ("rebalance", r"every (\d+) (?:days?|sessions?)", int),

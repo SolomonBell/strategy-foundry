@@ -20,7 +20,7 @@ canvas{width:100%;height:300px;display:block}#plot{position:relative}#tip{positi
 <div class="fields"><label>Lookback (0 = search)<input type="number" name="lookback" min="0" max="1260" value="0" required></label>
 <label id="symbols">Assets<input name="symbols" required value="QQQ, TLT, GLD, IWM"></label>
 <label>Benchmark<input name="benchmark" required value="SPY"></label>
-<label>Rule family<select name="style"><option value="both">Momentum + reversal</option><option value="momentum">Momentum</option><option value="reversal">Reversal</option></select></label>
+<label>Rule family<select name="style"><option value="both">Momentum + reversal</option><option value="momentum">Momentum</option><option value="reversal">Reversal</option><option value="mean_reversion">Mean reversion</option><option value="pairs">Pairs · long / short</option><option value="factor">Momentum + low volatility</option></select></label>
 <label>Start<input type="date" name="start" required value="2015-01-01"></label><label>End<input type="date" name="end" required value="2026-12-29"></label>
 <label>Max holdings<input type="number" name="holdings" min="1" value="2" required></label>
 <label>Cost per side (bps)<input name="cost" type="number" value="5" step=".1" min="0" max="1000" required></label>
