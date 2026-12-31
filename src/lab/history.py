@@ -3,9 +3,9 @@
 import json
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
 from hashlib import sha256
+from pathlib import Path
 
 
 def connect(path):
@@ -25,7 +25,7 @@ def save(path, name, result):
     name = name.strip()
     encoded = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
     fingerprint = sha256(encoded.encode()).hexdigest()
-    created = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    created = datetime.now(UTC).isoformat(timespec="seconds")
     with closing(connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         version = db.execute(
@@ -35,9 +35,13 @@ def save(path, name, result):
             "INSERT INTO studies(name,version,created,fingerprint,payload) VALUES(?,?,?,?,?)",
             (name, version, created, fingerprint, encoded),
         ).lastrowid
-        return dict(
-            id=i, name=name, version=version, created=created, fingerprint=fingerprint
-        )
+        return {
+            "id": i,
+            "name": name,
+            "version": version,
+            "created": created,
+            "fingerprint": fingerprint,
+        }
 
 
 def recent(path):

@@ -1,6 +1,8 @@
 """Trailing training windows and disjoint evaluation blocks."""
 
 from dataclasses import asdict
+
+from .execution import Execution
 from .portfolio import simulate
 from .risk import metrics
 
@@ -33,6 +35,8 @@ def walk(prices, reference, rules, train=504, test=126, cost=5, selector=select_
             "Need aligned panels, 1–64 rules and windows of at least two sessions"
         )
     warmup = max(r.lookback for r in rules) + 1
+    if isinstance(cost, Execution):
+        warmup = max(warmup, 20)  # Prior 20 closes for dollar volume
     first = warmup + train
     if first + test > len(prices):
         raise ValueError(f"Need at least {first + test} trading sessions")
@@ -43,7 +47,7 @@ def walk(prices, reference, rules, train=504, test=126, cost=5, selector=select_
         search = {}
         market = benchmark_returns(reference, start, split)
 
-        def evaluate(rule):
+        def evaluate(rule, *, start=start, split=split, search=search, market=market):
             if rule not in rules:
                 raise ValueError("Outside the predeclared search grid")
             if rule not in search:
@@ -58,17 +62,17 @@ def walk(prices, reference, rules, train=504, test=126, cost=5, selector=select_
         path = simulate(prices.iloc[:end], winner, split, end, cost)
         out_market = benchmark_returns(reference, split, end)
         folds.append(
-            dict(
-                train_start=str(prices.index[start].date()),
-                train_end=str(prices.index[split - 1].date()),
-                start=str(prices.index[split].date()),
-                end=str(prices.index[end - 1].date()),
-                selected=asdict(winner),
-                name=winner.name,
-                train_metrics=search[winner],
-                trials=len(search),
-                test_metrics=metrics(path["return"], out_market),
-                trace=trace,
-            )
+            {
+                "train_start": str(prices.index[start].date()),
+                "train_end": str(prices.index[split - 1].date()),
+                "start": str(prices.index[split].date()),
+                "end": str(prices.index[end - 1].date()),
+                "selected": asdict(winner),
+                "name": winner.name,
+                "train_metrics": search[winner],
+                "trials": len(search),
+                "test_metrics": metrics(path["return"], out_market),
+                "trace": trace,
+            }
         )
-    return dict(folds=folds, first=first, unused=(len(prices) - first) % test)
+    return {"folds": folds, "first": first, "unused": (len(prices) - first) % test}

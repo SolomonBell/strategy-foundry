@@ -1,8 +1,10 @@
 """Optional dollar-volume participation and one-way trading frictions."""
 
 from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
+
 from src.data.providers import MarketDataRequest
 
 

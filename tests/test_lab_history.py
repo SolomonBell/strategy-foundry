@@ -1,5 +1,6 @@
 import pytest
-from src.lab.history import recent, save, restore
+
+from src.lab.history import recent, restore, save
 
 
 def test_revisions(tmp_path):

@@ -2,10 +2,10 @@
 
 import json
 import sqlite3
-from .history import recent, save, restore
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from .history import recent, restore, save
 from .research import study
 
 
@@ -114,7 +114,7 @@ def server(cache_dir, port, history=None):
                 if not isinstance(options.get("benchmark"), str) or not isinstance(
                     options.get("style"), str
                 ):
-                    raise ValueError("Specify benchmark and style")
+                    raise TypeError("Specify benchmark and style")
                 name = options.pop("name", "Portfolio study")
                 result = study(root, **options)
                 if history is not None:

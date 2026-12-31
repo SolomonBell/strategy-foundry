@@ -1,5 +1,6 @@
 import pandas as pd
 import pytest
+
 from src.lab.verify import compare_equity
 
 

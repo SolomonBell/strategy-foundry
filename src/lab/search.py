@@ -1,6 +1,7 @@
 """Offline linear UCB research loop. Only training results go to the learner."""
 
 import numpy as np
+
 from .portfolio import Rule
 from .styles import EXTRA
 
@@ -64,14 +65,14 @@ def learner(budget):
             gram += np.outer(x[i], x[i])
             rewards += reward * x[i]
             trace.append(
-                dict(
-                    rule=rules[i].name,
-                    prediction=float(prediction[i]),
-                    training_sharpe=sharpe,
-                    reward=reward,
-                    critique=" · ".join(issues)
+                {
+                    "rule": rules[i].name,
+                    "prediction": float(prediction[i]),
+                    "training_sharpe": sharpe,
+                    "reward": reward,
+                    "critique": " · ".join(issues)
                     or "Positive Sharpe and drawdown within 20%",
-                )
+                }
             )
         return trace
 

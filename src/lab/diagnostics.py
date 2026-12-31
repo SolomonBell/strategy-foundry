@@ -63,13 +63,13 @@ def diagnostics(study, seed=42):
         flags.append("Insufficient data or variation for inference")
     elif adaptive["adjusted_p"] >= 0.05:
         flags.append("No significant excess return after multiple comparisons")
-    return dict(
-        tests=len(names),
-        median_sharpe_drop=gap,
-        comparable_windows=len(gaps),
-        flags=flags,
-        repetitions=1999,
-        block=21,
-        adjustment="Bonferroni",
-        seed=seed,
-    )
+    return {
+        "tests": len(names),
+        "median_sharpe_drop": gap,
+        "comparable_windows": len(gaps),
+        "flags": flags,
+        "repetitions": 1999,
+        "block": 21,
+        "adjustment": "Bonferroni",
+        "seed": seed,
+    }

@@ -57,16 +57,16 @@ def configure(parser):
         help="Maximum percent of 20-session dollar volume",
     )
     cmd.add_argument("--lookback", type=int, default=0)
-    for k, v in dict(
-        holdings=2,
-        rebalance=21,
-        train=504,
-        test=126,
-        trials=6,
-        rounds=1,
-        paths=1000,
-        seed=42,
-    ).items():
+    for k, v in {
+        "holdings": 2,
+        "rebalance": 21,
+        "train": 504,
+        "test": 126,
+        "trials": 6,
+        "rounds": 1,
+        "paths": 1000,
+        "seed": 42,
+    }.items():
         cmd.add_argument("--" + k, type=int, default=v)
     cmd.set_defaults(market_command=run)
 

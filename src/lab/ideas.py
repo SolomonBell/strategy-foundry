@@ -1,7 +1,7 @@
 """Bounded plain-English drafts. Never execute user text."""
 
-from datetime import date
 import re
+from datetime import date
 
 FAMILIES = {
     "momentum": r"momentum|trend following",
@@ -18,20 +18,22 @@ def draft(text, available):
     if re.search(
         r"\b(short|leverage|options?|stop.loss|intraday|RSI|except|exclude|avoid|not)\b",
         text,
-        re.I,
+        re.IGNORECASE,
     ):
         raise ValueError(
             "Unsupported instruction. Use a supported daily strategy and explicit tickers."
         )
     styles = [
-        k for k, v in FAMILIES.items() if re.search(r"\b(?:" + v + r")\b", text, re.I)
+        k
+        for k, v in FAMILIES.items()
+        if re.search(r"\b(?:" + v + r")\b", text, re.IGNORECASE)
     ]
     if not styles or len(styles) > 1 and set(styles) != {"momentum", "reversal"}:
         raise ValueError("Choose one supported rule family")
     result = {"style": "both" if len(styles) > 1 else styles[0]}
 
     def capture(pattern):
-        m = re.search(pattern, text, re.I)
+        m = re.search(pattern, text, re.IGNORECASE)
         return m.group(1) if m else None
 
     benchmark = capture(
@@ -46,39 +48,42 @@ def draft(text, available):
             + re.escape(benchmark),
             "",
             text,
-            flags=re.I,
+            flags=re.IGNORECASE,
         )
     names = []
     for token in re.findall(r"\b[A-Za-z][A-Za-z0-9.-]*", text):
         token = token.rstrip(".")
-        if token.lower() in {
-            "a",
-            "i",
-            "on",
-            "in",
-            "at",
-            "it",
-            "and",
-            "or",
-            "the",
-            "for",
-            "of",
-            "to",
-            "by",
-            "from",
-            "use",
-            "test",
-            "buy",
-            "vs",
-            "cost",
-            "bps",
-            "hold",
-            "top",
-            "with",
-            "as",
-        }:
-            if token not in available:
-                continue
+        if (
+            token.lower()
+            in {
+                "a",
+                "i",
+                "on",
+                "in",
+                "at",
+                "it",
+                "and",
+                "or",
+                "the",
+                "for",
+                "of",
+                "to",
+                "by",
+                "from",
+                "use",
+                "test",
+                "buy",
+                "vs",
+                "cost",
+                "bps",
+                "hold",
+                "top",
+                "with",
+                "as",
+            }
+            and token not in available
+        ):
+            continue
         if token.upper() in available and (token.isupper() or len(token) > 1):
             names.append(token.upper())
         elif (
@@ -110,7 +115,7 @@ def draft(text, available):
         if value:
             result[key] = cast(value)
     for word, days in [("daily", 1), ("weekly", 5), ("monthly", 21), ("quarterly", 63)]:
-        if re.search(r"\b" + word + r"\b", text, re.I):
+        if re.search(r"\b" + word + r"\b", text, re.IGNORECASE):
             result["rebalance"] = days
     dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text)
     if dates:

@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+
 from src.lab.portfolio import Rule, simulate, target
 from src.lab.search import candidates
 

@@ -2,12 +2,14 @@
 
 from datetime import date
 from pathlib import Path
+
 from src.data.cache import DataCache
-from .portfolio import panel
-from .compare import compare
-from .search import candidates
+
 from .campaign import campaign, expand
+from .compare import compare
+from .portfolio import panel
 from .scenarios import bootstrap
+from .search import candidates
 
 
 def study(
@@ -92,27 +94,27 @@ def study(
         select,
     )
     result["scenarios"] = bootstrap(result, paths=paths, seed=seed)
-    result["settings"] = dict(
-        symbols=list(prices.columns),
-        benchmark=benchmark.upper(),
-        start=start,
-        end=end,
-        train=train,
-        test=test,
-        cost=cost,
-        holdings=holdings,
-        rebalance=rebalance,
-        trials=trials,
-        rounds=rounds,
-        paths=paths,
-        seed=seed,
-        lookback=lookback,
-        capital=capital,
-        spread=spread,
-        impact=impact,
-        participation=participation,
-        style=style,
-    )
+    result["settings"] = {
+        "symbols": list(prices.columns),
+        "benchmark": benchmark.upper(),
+        "start": start,
+        "end": end,
+        "train": train,
+        "test": test,
+        "cost": cost,
+        "holdings": holdings,
+        "rebalance": rebalance,
+        "trials": trials,
+        "rounds": rounds,
+        "paths": paths,
+        "seed": seed,
+        "lookback": lookback,
+        "capital": capital,
+        "spread": spread,
+        "impact": impact,
+        "participation": participation,
+        "style": style,
+    }
     from .diagnostics import diagnostics
 
     result["diagnostics"] = diagnostics(result, seed)

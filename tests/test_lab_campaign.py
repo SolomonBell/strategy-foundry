@@ -1,6 +1,7 @@
-from src.lab.campaign import expand, campaign
-from src.lab.search import candidates
 import pytest
+
+from src.lab.campaign import campaign, expand
+from src.lab.search import candidates
 
 
 def test_refinement():
@@ -8,7 +9,7 @@ def test_refinement():
 
     def select(best):
         return campaign(initial, 6, 2)(
-            lambda rule: dict(sharpe=-abs(rule.lookback - best), drawdown_pct=3),
+            lambda rule: {"sharpe": -abs(rule.lookback - best), "drawdown_pct": 3},
             expand(initial),
         )
 

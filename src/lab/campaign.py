@@ -1,6 +1,7 @@
 """Bounded, deterministic refinement inside each training window."""
 
 from dataclasses import replace
+
 from .search import learner
 from .walk import score
 
@@ -48,7 +49,7 @@ def campaign(initial, trials, rounds):
                 break
 
             # Prefer neighboring lookbacks, preserve room for alternative position counts.
-            def distance(r):
+            def distance(r, leader=leader):
                 return (
                     r.style != leader.style,
                     abs(r.lookback - leader.lookback)

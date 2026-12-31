@@ -6,8 +6,9 @@ import numpy as np
 import pandas as pd
 
 from src.data.prices import prepare_daily
-from .styles import EXTRA, allocation
 from src.data.providers import MarketDataRequest, checked_symbol
+
+from .styles import EXTRA, allocation
 
 
 @dataclass(frozen=True, order=True)

@@ -3,11 +3,14 @@
 import json
 import shutil
 import subprocess
-from tempfile import TemporaryDirectory
-from pathlib import Path
 from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import numpy as np
+
 from src.data.cache import DataCache
+
 from .portfolio import Rule, panel, simulate
 
 
@@ -22,35 +25,36 @@ def compare_equity(actual, expected, dates, tolerance=1e-7):
         raise ValueError("Missing or invalid parity series")
     delta = np.abs(a - b)
     failures = np.flatnonzero(delta > tolerance)
-    return dict(
-        passed=not len(failures),
-        sessions=len(a),
-        max_error=float(delta.max()),
-        tolerance=tolerance,
-        first_mismatch=str(dates[failures[0]].date()) if len(failures) else None,
-    )
+    return {
+        "passed": not len(failures),
+        "sessions": len(a),
+        "max_error": float(delta.max()),
+        "tolerance": tolerance,
+        "first_mismatch": str(dates[failures[0]].date()) if len(failures) else None,
+    }
 
 
 def check(prices, rule, cost):
     if rule.style not in ("momentum", "reversal"):
         raise ValueError("Choose momentum or reversal")
     path = simulate(prices, rule, rule.lookback + 1, len(prices), cost)
-    payload = dict(
-        Names=prices.columns.tolist(),
-        Dates=prices.index.strftime("%Y-%m-%dT21:00:00Z").tolist(),
-        Prices=prices.values.tolist(),
-        Lookback=rule.lookback,
-        Count=rule.holdings,
-        Interval=rule.rebalance,
-        Style=rule.style,
-        Cost=cost,
-    )
+    payload = {
+        "Names": prices.columns.tolist(),
+        "Dates": prices.index.strftime("%Y-%m-%dT21:00:00Z").tolist(),
+        "Prices": prices.values.tolist(),
+        "Lookback": rule.lookback,
+        "Count": rule.holdings,
+        "Interval": rule.rebalance,
+        "Style": rule.style,
+        "Cost": cost,
+    }
     with TemporaryDirectory() as work:
         source = Path(__file__).with_name("lean")
         for name in ("Program.cs", "LeanCheck.csproj"):
             shutil.copy(source / name, work)
         proc = subprocess.run(
             ["dotnet", "run", "--project", "LeanCheck.csproj"],
+            check=False,
             cwd=work,
             input=json.dumps(payload),
             capture_output=True,

@@ -1,5 +1,6 @@
 import pandas as pd
 import pytest
+
 from src.lab.execution import Execution
 from src.lab.portfolio import Rule, simulate
 

@@ -1,4 +1,5 @@
 import pytest
+
 from src.lab.ideas import draft
 from src.lab.search import candidates
 
@@ -8,15 +9,15 @@ def test_draft():
         "63-day momentum on QQQ, GLD and TLT, top 2 monthly vs SPY at 5 bps",
         {"QQQ", "GLD", "TLT", "SPY"},
     )
-    assert r == dict(
-        style="momentum",
-        lookback=63,
-        symbols=["QQQ", "GLD", "TLT"],
-        holdings=2,
-        benchmark="SPY",
-        rebalance=21,
-        cost=5,
-    )
+    assert r == {
+        "style": "momentum",
+        "lookback": 63,
+        "symbols": ["QQQ", "GLD", "TLT"],
+        "holdings": 2,
+        "benchmark": "SPY",
+        "rebalance": 21,
+        "cost": 5,
+    }
     assert len(candidates(3, 2, "momentum", 21, 63)) == 1
     for bad in (
         "short QQQ momentum",
