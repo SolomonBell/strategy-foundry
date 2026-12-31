@@ -27,3 +27,18 @@ def test_draft():
     ):
         with pytest.raises(ValueError):
             draft(bad, {"QQQ"})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "QQQ and Z momentum",
+        "QQQ momentum at -5 bps",
+        "QQQ momentum weekly every 3 days",
+        "QQQ GLD SPY pairs",
+        "QQQ momentum monthly weekly",
+    ],
+)
+def test_reject_ambiguous_drafts(text):
+    with pytest.raises(ValueError):
+        draft(text, {"QQQ", "GLD", "SPY"})

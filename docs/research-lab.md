@@ -54,3 +54,11 @@ This compares daily normalized equity against an independent C# implementation u
 7. **Dashboard.** The study settings run the same code as the CLI. The scenario and research tabs always refer to the adaptive walk-forward strategy. Saved HTML studies allow inspection and export. Running a different study requires the local server.
 
 The supplied basket uses current symbols. Corporate changes, missing delisting proceeds, historical membership and research choices can bias results. This workflow is separate from generated LEAN strategies.
+
+### Full engine replay
+
+Run `python -m src.lab.engine_check --cache-dir data/cache` from the project root with .NET 10 and complete adjusted QQQ, TLT, GLD and IWM histories for 2015-01-01 through 2026-12-29. The verifier builds LEAN 2.5.18356 in temporary storage, downloads three digest-checked reference files from QuantConnect/Lean and creates all daily ZIPs locally. NuGet flags a high-severity advisory for the transitive DotNetZip 1.16.0 required by the engine data reader. Only use the generated archives. Avoid external ZIPs or untrusted builds.
+
+The C# algorithm ranks 63-session returns every 21 sessions, submitting whole-share market-on-close orders for the following session. Each eligible slot targets 45% of prior equity, leaving a cash buffer. The comparison uses zero fees and adjusted bars rounded to LEAN price ticks. Python uses the lab signal and a separate integer ledger. Missing dates, changed fills, incomplete runs and account discrepancies fail the check. This validates two fixed signals and the order schedule. Fractional positions, adaptive selection and estimated trading frictions have separate tests.
+
+On the December 29 cache, both replays matched every daily mark across 3,015 sessions each. Momentum had 327 fills and reversal had 245. Revised market data may change these counts.

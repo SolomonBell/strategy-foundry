@@ -47,6 +47,10 @@ def render(r):
     m = r["scenarios"]
     revision = r.get("revision", {})
     title = escape(revision.get("name", "Portfolio study"))
+    basket = escape(", ".join(s["symbols"]))
+    many = len(s["symbols"]) > 12
+    universe = f"{len(s['symbols'])} assets" if many else basket
+    appendix = f"<h2>Universe</h2><p>{basket}</p>" if many else ""
     mark = escape(revision.get("created", "")[:10])
     flags = escape(". ".join(d["flags"]) or "No preset deterioration flags")
     cards = "".join(
@@ -97,12 +101,12 @@ def render(r):
 *{{box-sizing:border-box}}body{{font:15px/1.5 system-ui,sans-serif;color:#142f38;margin:auto;max-width:960px;padding:4%;font-variant-numeric:tabular-nums}}header{{border-bottom:2px solid #00796c;letter-spacing:2px;font: bold 12px monospace;padding-bottom:14px}}h1{{font-size:34px;margin:24px 0 0;overflow-wrap:anywhere}}h2{{font-size:19px;margin:24px 0 6px}}p{{color:#435963;margin:4px 0 10px;overflow-wrap:anywhere}}article{{display:flex;flex-wrap:wrap;margin:24px 0;gap:12px}}section{{flex:1;min-width:124px;background:#eff5f3;padding:12px}}b{{display:block;font-size:22px}}svg{{width:100%;font:11px sans-serif;fill:#536970}}div{{overflow:auto}}table{{font-size:12px;border-collapse:collapse;width:100%;text-align:right}}th,td{{padding:7px;border-bottom:1px solid #d3dfdc}}th{{background:#eff5f3}}th:first-child,td:first-child{{text-align:left}}aside{{padding:13px;border-left:3px solid #ac701c;background:#fcf7ed;margin:16px 0}}
 @page{{size:A4;margin:14mm}}@media print{{body{{font-size:11px;padding:0}}div{{overflow:visible}}table{{font-size:10px}}td,th{{padding:4px}}tr,svg,article{{break-inside:avoid}}h2{{break-after:avoid}}.next{{break-before:page}}}}
 </style><header>STRATEGY FOUNDRY &nbsp; / &nbsp; RESEARCH REPORT &nbsp; {mark}</header>
-<h1>{title}</h1><p>Revision {revision.get("version", "—")} · {escape(", ".join(s["symbols"]))} · Benchmark {escape(s["benchmark"])} · {len(r["folds"])} test windows</p>
-<article>{cards}</article><h2>Growth of $10,000 after costs</h2><p><span style="color:#00796c">● Walk-forward</span> &nbsp; <span style="color:#ac701c">● Benchmark</span></p>{plot(r)}
+<h1>{title}</h1><p>Revision {revision.get("version", "—")} · {universe} · Benchmark {escape(s["benchmark"])} · {len(r["folds"])} test windows</p>
+<article>{cards}</article><h2>Growth indexed to $10,000 after costs</h2><p>Forward tests from {escape(r["dates"][0])} through {escape(r["dates"][-1])}. The index is rebased for comparison. Liquidity uses the capital per window shown below.</p><p><span style="color:#00796c">● Walk-forward</span> &nbsp; <span style="color:#ac701c">● Benchmark</span></p>{plot(r)}
 <aside>{flags}. Median training minus test Sharpe was {fmt(d["median_sharpe_drop"])}.</aside>
-<h2>Resampled outcomes</h2><p>Across {m["paths"]:,} paired 252-session paths, the 5th, 50th and 95th percentile returns were {", ".join(fmt(v) + "%" for v in m["return_pct"])}. Loss frequency was {fmt(m["loss_pct"])}%. These historical scenarios use 21-session blocks and seed {m["seed"]}.</p>
+<h2>Resampled outcomes</h2><p>Across {m["paths"]:,} paired {m.get("horizon", 252)}-session paths, the 5th, 50th and 95th percentile returns were {", ".join(fmt(v) + "%" for v in m["return_pct"])}. Loss frequency was {fmt(m["loss_pct"])}%. These historical scenarios use {m.get("block", 21)}-session blocks and seed {m["seed"]}.</p>
 <h2>Study design</h2><p>Requested {escape(s["start"])} through {escape(s["end"])}. Train for {s["train"]} sessions and test for {s["test"]}. Rebalance every {s["rebalance"]} sessions, with up to {s["holdings"]} positions. Each block resets to cash. The benchmark skips the same boundary returns. Excluded {r["unused"]} trailing sessions.</p>
 <p>One-way commission {s["cost"]} bps, full spread {s["spread"]} bps, impact coefficient {s["impact"]} bps. Capital {fmt(s["capital"])} USD per block. Zero capital means flat costs only. Maximum observed order share of average daily volume {fmt(a["peak_participation_pct"])}%.</p>
 <h2 class="next">Comparison across forward tests</h2>{ranks}<p>One-sided paired block bootstrap of mean daily log excess return, {d["repetitions"]} resamples, Bonferroni adjustment across {d["tests"]} rows. Repeated studies and strategy selection can still bias results.</p>
-<h2>Training decisions</h2>{windows}
+<h2>Training decisions</h2>{windows}{appendix}
 <p>Simulated results use historical adjusted prices and fractional fills. Current tickers can introduce survivorship bias. Pairs assume 3% annual borrow without margin calls. Real fills, taxes and future returns may differ.</p></html>"""
