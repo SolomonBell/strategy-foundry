@@ -1,11 +1,12 @@
 import pandas as pd
+
 from src.lab.portfolio import Rule
 from src.lab.walk import walk
 
 
 def prices():
     return pd.DataFrame(
-        dict(A=[10, 11, 9, 10, 11, 13, 12, 10, 8, 12, 13, 11, 12, 10, 9, 11]),
+        {"A": [10, 11, 9, 10, 11, 13, 12, 10, 8, 12, 13, 11, 12, 10, 9, 11]},
         index=pd.bdate_range("2020-01-01", periods=16),
     )
 

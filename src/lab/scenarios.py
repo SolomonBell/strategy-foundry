@@ -39,13 +39,13 @@ def bootstrap(report, paths=1000, block=21, seed=42, horizon=252):
     returns, market, loss = np.concatenate(chunks).T
     if not np.isfinite([returns, market, loss]).all():
         raise ValueError("Scenario overflow")
-    return dict(
-        paths=paths,
-        seed=seed,
-        block=block,
-        horizon=horizon,
-        return_pct=np.percentile(100 * returns, [5, 50, 95]).tolist(),
-        drawdown_p95_pct=float(np.percentile(100 * loss, 95)),
-        loss_pct=float(100 * np.mean(returns < 0)),
-        beat_pct=float(100 * np.mean(returns > market + 1e-12)),
-    )
+    return {
+        "paths": paths,
+        "seed": seed,
+        "block": block,
+        "horizon": horizon,
+        "return_pct": np.percentile(100 * returns, [5, 50, 95]).tolist(),
+        "drawdown_p95_pct": float(np.percentile(100 * loss, 95)),
+        "loss_pct": float(100 * np.mean(returns < 0)),
+        "beat_pct": float(100 * np.mean(returns > market + 1e-12)),
+    }

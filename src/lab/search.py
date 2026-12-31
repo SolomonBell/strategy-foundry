@@ -1,18 +1,24 @@
 """Offline linear UCB research loop. Only training results go to the learner."""
 
 import numpy as np
+
 from .portfolio import Rule
+from .styles import EXTRA
 
 
-def candidates(n, holdings, style="both", rebalance=21):
-    if not 1 <= holdings <= n or style not in {"both", "momentum", "reversal"}:
+def candidates(n, holdings, style="both", rebalance=21, lookback=0):
+    if not 1 <= holdings <= n or style not in {"both", "momentum", "reversal", *EXTRA}:
         raise ValueError("Select valid holdings and strategy family")
+    if style == "pairs" and (n != 2 or holdings != 2):
+        raise ValueError("Pairs require exactly two assets and two holdings")
+    if style in EXTRA and lookback == 1:
+        raise ValueError("Lookback too short")
     styles = ["momentum", "reversal"] if style == "both" else [style]
     return [
         Rule(days, k, rebalance, s)
         for s in styles
-        for k in sorted({1, holdings})
-        for days in (21, 63, 126)
+        for k in ([holdings] if lookback or style == "pairs" else sorted({1, holdings}))
+        for days in ([lookback] if lookback else (21, 63, 126))
     ]
 
 
@@ -59,14 +65,14 @@ def learner(budget):
             gram += np.outer(x[i], x[i])
             rewards += reward * x[i]
             trace.append(
-                dict(
-                    rule=rules[i].name,
-                    prediction=float(prediction[i]),
-                    training_sharpe=sharpe,
-                    reward=reward,
-                    critique=" · ".join(issues)
+                {
+                    "rule": rules[i].name,
+                    "prediction": float(prediction[i]),
+                    "training_sharpe": sharpe,
+                    "reward": reward,
+                    "critique": " · ".join(issues)
                     or "Positive Sharpe and drawdown within 20%",
-                )
+                }
             )
         return trace
 

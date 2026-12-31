@@ -1,9 +1,10 @@
 """Compare the adaptive rule and fixed alternatives on identical test windows."""
 
 import pandas as pd
+
 from .portfolio import Rule, simulate
 from .risk import metrics
-from .walk import walk, benchmark_returns, score, select_grid
+from .walk import benchmark_returns, score, select_grid, walk
 
 
 def compare(
@@ -41,6 +42,8 @@ def compare(
                 **m,
                 excess_pp=m["total_pct"] - base["total_pct"],
                 turnover=float(path.turnover.sum()),
+                peak_participation_pct=float(path.participation.max()),
+                cost_drag_pct=float(100 * (1 - (1 - path.fee).prod())),
                 exposure_pct=float(path.exposure.mean() * 100),
             )
         )

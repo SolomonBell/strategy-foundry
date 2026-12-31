@@ -1,4 +1,5 @@
 import pytest
+
 from src.lab.compare import compare
 from src.lab.portfolio import Rule
 from tests.test_lab_walk import prices

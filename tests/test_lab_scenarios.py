@@ -1,4 +1,5 @@
 import pytest
+
 from src.lab.scenarios import bootstrap
 
 

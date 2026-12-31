@@ -1,12 +1,13 @@
 import pytest
-from src.lab.search import learner, candidates
+
+from src.lab.search import candidates, learner
 
 
 def test_model_responds_to_feedback():
     rules = candidates(4, 2)
 
     def run(s):
-        return learner(4)(lambda r: dict(sharpe=s, drawdown_pct=5), rules)
+        return learner(4)(lambda r: {"sharpe": s, "drawdown_pct": 5}, rules)
 
     a, b = run(-2), run(2)
     assert a[0]["rule"] == b[0]["rule"]

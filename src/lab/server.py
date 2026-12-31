@@ -1,9 +1,11 @@
 """Local-only viewer. Browser requests cannot choose paths or launch commands."""
 
 import json
+import sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from .history import recent, restore, save
 from .research import study
 
 
@@ -15,7 +17,7 @@ def page(report=None):
     return template.replace("/*REPORT*/null", data)
 
 
-def server(cache_dir, port):
+def server(cache_dir, port, history=None):
     root = Path(cache_dir)
 
     class Handler(BaseHTTPRequestHandler):
@@ -24,6 +26,11 @@ def server(cache_dir, port):
             self.send_response(status)
             self.send_header("Content-Type", kind + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            if self.path.startswith("/report/") and status == 200:
+                self.send_header(
+                    "Content-Disposition",
+                    'attachment; filename="Strategy-Foundry-Report.html"',
+                )
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header(
@@ -49,6 +56,26 @@ def server(cache_dir, port):
                 return self.reply(403, "{}")
             if self.path == "/":
                 return self.reply(200, page(), "text/html")
+            if self.path.startswith("/report/") and history is not None:
+                from .report import render
+
+                try:
+                    data = restore(history, int(self.path.removeprefix("/report/")))
+                    return self.reply(200, render(data), "text/html")
+                except (ValueError, OSError, sqlite3.Error, OverflowError, KeyError):
+                    return self.reply(404, '{"error":"Report unavailable"}')
+            if self.path.startswith("/history"):
+                try:
+                    if history is None:
+                        return self.reply(200, "[]")
+                    data = (
+                        recent(history)
+                        if self.path == "/history"
+                        else restore(history, int(self.path.removeprefix("/history/")))
+                    )
+                    return self.reply(200, json.dumps(data))
+                except (ValueError, OSError, sqlite3.Error, OverflowError):
+                    return self.reply(404, '{"error":"History unavailable"}')
             if self.path == "/symbols":
                 return self.reply(
                     200,
@@ -61,7 +88,7 @@ def server(cache_dir, port):
         def do_POST(self):
             if (
                 not self.allowed()
-                or self.path != "/study"
+                or self.path not in {"/study", "/draft"}
                 or self.headers.get_content_type() != "application/json"
             ):
                 return self.reply(403, "{}")
@@ -72,13 +99,34 @@ def server(cache_dir, port):
                 options = json.loads(self.rfile.read(length))
                 if not isinstance(options, dict) or "cache_dir" in options:
                     raise ValueError("Invalid request")
+                if self.path == "/draft":
+                    from .ideas import draft
+
+                    return self.reply(
+                        200,
+                        json.dumps(
+                            draft(
+                                options.get("idea"),
+                                {p.stem for p in (root / "daily").glob("*.parquet")},
+                            )
+                        ),
+                    )
                 if not isinstance(options.get("benchmark"), str) or not isinstance(
                     options.get("style"), str
                 ):
-                    raise ValueError("Specify benchmark and style")
+                    raise TypeError("Specify benchmark and style")
+                name = options.pop("name", "Portfolio study")
                 result = study(root, **options)
+                if history is not None:
+                    result["revision"] = save(history, name, result)
                 payload = json.dumps(result, allow_nan=False)
-            except (ValueError, TypeError, OSError, ArithmeticError) as exc:
+            except (
+                ValueError,
+                TypeError,
+                OSError,
+                ArithmeticError,
+                sqlite3.Error,
+            ) as exc:
                 return self.reply(400, json.dumps({"error": str(exc)}))
             self.reply(200, payload)
 
@@ -86,7 +134,7 @@ def server(cache_dir, port):
 
 
 def serve(args):
-    with server(args.cache_dir, args.port) as http:
+    with server(args.cache_dir, args.port, args.history) as http:
         print(f"Strategy Foundry  http://127.0.0.1:{http.server_port}/", flush=True)
         try:
             http.serve_forever()

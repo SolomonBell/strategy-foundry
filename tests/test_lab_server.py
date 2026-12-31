@@ -5,6 +5,7 @@ from threading import Thread
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.cli import main
 from src.data import DataCache, MarketDataRequest
@@ -12,7 +13,8 @@ from src.data.sessions import expected
 from src.lab.server import page, server
 
 
-def test_lab(tmp_path, capsys):
+@pytest.mark.parametrize("persist", [False, True])
+def test_lab(tmp_path, capsys, persist):
     start, end = date(2023, 1, 3), date(2024, 7, 1)
     days = expected(start, end)
     for i, s in enumerate(["SPY", "QQQ"]):
@@ -23,7 +25,7 @@ def test_lab(tmp_path, capsys):
         )
         frame["volume"] = 100
         DataCache(tmp_path).save(frame, MarketDataRequest(s, start, end))
-    with server(tmp_path, 0) as http:
+    with server(tmp_path, 0, tmp_path / "history.db" if persist else None) as http:
         assert http.server_address[0] == "127.0.0.1"
         worker = Thread(target=http.serve_forever, daemon=True)
         worker.start()
@@ -47,20 +49,39 @@ def test_lab(tmp_path, capsys):
             assert send("/", headers={"Host": "external.test"})[0] == 403
             assert send("/study", {}, {"Origin": "https://external.test"})[0] == 403
             assert send("/study", {"cache_dir": "/tmp"})[0] == 400
-            opts = dict(
-                start=str(start),
-                end=str(end),
-                symbols=["SPY", "QQQ"],
-                benchmark="SPY",
-                style="both",
-                train=126,
-                test=63,
-            )
+            opts = {
+                "start": str(start),
+                "end": str(end),
+                "symbols": ["SPY", "QQQ"],
+                "benchmark": "SPY",
+                "style": "both",
+                "train": 126,
+                "test": 63,
+            }
             status, body = send("/study", opts)
             assert status == 200
             study = json.loads(body)
             assert study["scenarios"]["paths"] == 1000
             assert len(study["ranking"]) == 14
+            if persist:
+                revision = study.pop("revision")
+                assert revision["version"] == 1
+                status, payload = send(
+                    "/draft", {"idea": "Momentum on QQQ and SPY top 1"}
+                )
+                assert status == 200
+                draft = json.loads(payload)
+                assert draft["style"] == "momentum"
+                assert len(json.loads(send("/history")[1])) == 1
+                revised = {**opts, **draft, "lookback": 10, "capital": 10}
+                status, payload = send("/study", revised)
+                assert status == 200, payload
+                assert json.loads(payload)["revision"]["version"] == 2
+                assert json.loads(send("/history/1")[1]) == dict(
+                    study, revision=revision
+                )
+                status, report = send("/report/1")
+                assert status == 200 and b"Portfolio study" in report
             assert send("/study", dict(opts, symbols=["MISSING"]))[0] == 400
         finally:
             http.shutdown()

@@ -8,7 +8,7 @@ def ratio(top, bottom):
 
 
 def metrics(returns, market):
-    x, y = map(lambda a: np.asarray(a, dtype=float), (returns, market))
+    x, y = (np.asarray(a, dtype=float) for a in (returns, market))
     if (
         x.ndim != 1
         or x.shape != y.shape
@@ -24,13 +24,15 @@ def metrics(returns, market):
     sd = x.std(ddof=1)
     if not np.isfinite(annual) or not np.isfinite(wealth).all():
         raise ValueError("Return series exceeds numeric range")
-    return dict(
-        total_pct=float(100 * (wealth[-1] - 1)),
-        cagr_pct=float(100 * annual),
-        volatility_pct=float(sd * np.sqrt(252) * 100),
-        drawdown_pct=float(100 * loss),
-        sharpe=ratio(x.mean() * np.sqrt(252), sd),
-        sortino=ratio(x.mean() * np.sqrt(252), np.sqrt(np.mean(np.minimum(x, 0) ** 2))),
-        calmar=ratio(annual, loss),
-        beta=ratio(np.cov(x, y)[0, 1], y.var(ddof=1)),
-    )
+    return {
+        "total_pct": float(100 * (wealth[-1] - 1)),
+        "cagr_pct": float(100 * annual),
+        "volatility_pct": float(sd * np.sqrt(252) * 100),
+        "drawdown_pct": float(100 * loss),
+        "sharpe": ratio(x.mean() * np.sqrt(252), sd),
+        "sortino": ratio(
+            x.mean() * np.sqrt(252), np.sqrt(np.mean(np.minimum(x, 0) ** 2))
+        ),
+        "calmar": ratio(annual, loss),
+        "beta": ratio(np.cov(x, y)[0, 1], y.var(ddof=1)),
+    }
