@@ -1,6 +1,8 @@
 """Local-only viewer. Browser requests cannot choose paths or launch commands."""
 
 import json
+import sqlite3
+from .history import recent, save, restore
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -15,7 +17,7 @@ def page(report=None):
     return template.replace("/*REPORT*/null", data)
 
 
-def server(cache_dir, port):
+def server(cache_dir, port, history=None):
     root = Path(cache_dir)
 
     class Handler(BaseHTTPRequestHandler):
@@ -49,6 +51,18 @@ def server(cache_dir, port):
                 return self.reply(403, "{}")
             if self.path == "/":
                 return self.reply(200, page(), "text/html")
+            if self.path.startswith("/history"):
+                try:
+                    if history is None:
+                        return self.reply(200, "[]")
+                    data = (
+                        recent(history)
+                        if self.path == "/history"
+                        else restore(history, int(self.path.removeprefix("/history/")))
+                    )
+                    return self.reply(200, json.dumps(data))
+                except (ValueError, OSError, sqlite3.Error, OverflowError):
+                    return self.reply(404, '{"error":"History unavailable"}')
             if self.path == "/symbols":
                 return self.reply(
                     200,
@@ -88,9 +102,18 @@ def server(cache_dir, port):
                     options.get("style"), str
                 ):
                     raise ValueError("Specify benchmark and style")
+                name = options.pop("name", "Portfolio study")
                 result = study(root, **options)
+                if history is not None:
+                    result["revision"] = save(history, name, result)
                 payload = json.dumps(result, allow_nan=False)
-            except (ValueError, TypeError, OSError, ArithmeticError) as exc:
+            except (
+                ValueError,
+                TypeError,
+                OSError,
+                ArithmeticError,
+                sqlite3.Error,
+            ) as exc:
                 return self.reply(400, json.dumps({"error": str(exc)}))
             self.reply(200, payload)
 
@@ -98,7 +121,7 @@ def server(cache_dir, port):
 
 
 def serve(args):
-    with server(args.cache_dir, args.port) as http:
+    with server(args.cache_dir, args.port, args.history) as http:
         print(f"Strategy Foundry  http://127.0.0.1:{http.server_port}/", flush=True)
         try:
             http.serve_forever()

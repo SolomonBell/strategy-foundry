@@ -13,11 +13,11 @@ canvas{width:100%;height:300px;display:block}#plot{position:relative}#tip{positi
 </style></head>
 <body><header><div><svg width="31" height="30" viewBox="0 0 32 30" aria-hidden="true"><path fill="#71e2c0" d="M1 5L11 0H31L21 6H1ZM1 15L11 10H25L15 16H1ZM1 25L11 20H18L8 26H1Z"/></svg><strong>Strategy Foundry</strong><small id="badge">● LOCAL RESEARCH</small></div></header>
 <main><div class="row"><div><h1>Portfolio lab</h1><p id="summary">Test portfolio rules against a benchmark using daily closing prices.</p></div>
-<div class="row"><button id="download" hidden>Export JSON ↓</button><button class="primary" id="edit">Study settings</button></div></div>
+<div class="row"><select id="history" aria-label="Saved studies" hidden></select><button id="download" hidden>Export JSON ↓</button><button class="primary" id="edit">Study settings</button></div></div>
 <form id="form" hidden><div class="row"><h2>Study settings</h2><small id="cache"></small></div>
 <div class="row" style="margin-top:12px"><input style="flex:1;min-width:180px" id="idea" aria-label="Strategy idea" placeholder="63-day momentum on QQQ, GLD and TLT, top 2 monthly vs SPY at 5 bps"><button type="button" id="draft">Fill settings</button></div>
 <p id="parsed">Describe a daily momentum or reversal rule. Review the fields before running.</p>
-<div class="fields"><label>Lookback (0 = search)<input type="number" name="lookback" min="0" max="1260" value="0" required></label>
+<div class="fields"><label>Study name<input name="name" maxlength="80" value="Portfolio study" required></label><label>Lookback (0 = search)<input type="number" name="lookback" min="0" max="1260" value="0" required></label>
 <label id="symbols">Assets<input name="symbols" required value="QQQ, TLT, GLD, IWM"></label>
 <label>Benchmark<input name="benchmark" required value="SPY"></label>
 <label>Rule family<select name="style"><option value="both">Momentum + reversal</option><option value="momentum">Momentum</option><option value="reversal">Reversal</option><option value="mean_reversion">Mean reversion</option><option value="pairs">Pairs · long / short</option><option value="factor">Momentum + low volatility</option></select></label>
@@ -85,10 +85,18 @@ el('chart').onpointermove=e=>draw(e.offsetX);el('chart').onpointerleave=()=>draw
 function log(){const f=R.folds[el('fold').value];txt('decision','Trained '+f.train_start+' to '+f.train_end+' · Selected '+f.name);
 table('trace',['Trial','Rule','Training Sharpe','Reward','Assessment'],f.trace.map((t,i)=>[i+1,t.rule,num(t.training_sharpe),num(t.reward),t.critique]))}
 el('fold').onchange=log;
+async function refresh(){
+const list=await (await fetch('/history')).json();if(!Array.isArray(list))return;
+el('history').replaceChildren(new Option('Saved studies',''),...list.map(x=>new Option(x.name+' · v'+x.version+' · '+x.created.slice(0,10),x.id)));
+el('history').hidden=!list.length}
+el('history').onchange=async e=>{if(!e.target.value)return;
+const r=await (await fetch('/history/'+e.target.value)).json();if(r.error){txt('error',r.error);return}
+for(const [k,v] of Object.entries({...r.settings,name:r.revision.name})){let field=el('form').elements.namedItem(k);if(field)field.value=Array.isArray(v)?v.join(', '):v}
+render(r)};
 function render(r){
 R=r;el('results').hidden=false;el('empty').hidden=true;el('download').hidden=false;el('form').hidden=true;
 const s=r.settings,m=r.scenarios;
-txt('summary',s.symbols.join(' · ')+'   /   '+r.folds.length+' test windows   /   '+s.cost+' bps per side');
+txt('summary',(r.revision?r.revision.name+' · v'+r.revision.version+' / ':'')+s.symbols.join(' · ')+'   /   '+r.folds.length+' test windows   /   '+s.cost+' bps per side');
 txt('foot',s.train+' training sessions · '+s.test+' test sessions per window · '+r.unused+' trailing sessions excluded. Each window resets to cash. Benchmark returns use the same within-window dates. Historical research only.');
 table('rank',['Strategy','Return','CAGR','Sharpe','Sortino','Calmar','Beta','Volatility','Max DD'],r.ranking.map(x=>[x.name,pct(x.total_pct),pct(x.cagr_pct),num(x.sharpe),num(x.sortino),num(x.calmar),num(x.beta),pct(x.volatility_pct),pct(x.drawdown_pct)]));
 all('#rank tbody tr').forEach((tr,i)=>{tr.tabIndex=0;tr.onclick=()=>{choose(r.ranking[i].name);el('metrics').scrollIntoView()};tr.onkeydown=e=>{if(e.key==='Enter')tr.click()}});
@@ -108,6 +116,6 @@ txt('parsed','Recognized '+Object.keys(result).join(', ')+'. Other fields retain
 }catch(e){txt('error',e.message)}};
 el('form').onsubmit=async e=>{e.preventDefault();const opt=Object.fromEntries(new FormData(e.target));for(const n of all('input[type=number]'))opt[n.name]=Number(n.value);opt.symbols=opt.symbols.trim().split(/[,\s]+/);
 el('run').disabled=true;txt('run','Testing windows…');txt('error','');
-try{let res=await fetch('/study',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(opt)});let result=await res.json();if(!res.ok)throw Error(result.error);render(result)}catch(err){txt('error',err.message)}finally{el('run').disabled=false;txt('run','Run study →')}};
-if(snapshot){el('edit').hidden=true;txt('badge','● SAVED STUDY');render(snapshot)}else{el('form').hidden=false;fetch('/symbols').then(x=>x.json()).then(a=>txt('cache',a.length?a.length+' cached symbols':'No prices found. Set --cache-dir to the folder containing daily/.'))}
+try{let res=await fetch('/study',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(opt)});let result=await res.json();if(!res.ok)throw Error(result.error);render(result);refresh()}catch(err){txt('error',err.message)}finally{el('run').disabled=false;txt('run','Run study →')}};
+if(snapshot){el('edit').hidden=true;txt('badge','● SAVED STUDY');render(snapshot)}else{refresh();el('form').hidden=false;fetch('/symbols').then(x=>x.json()).then(a=>txt('cache',a.length?a.length+' cached symbols':'No prices found. Set --cache-dir to the folder containing daily/.'))}
 </script></body></html>

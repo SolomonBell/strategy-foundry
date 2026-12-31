@@ -20,6 +20,7 @@ def configure(parser):
     viewer = parser.add_parser("lab", help="Open a local-only research dashboard")
     viewer.add_argument("--cache-dir", default="data/cache")
     viewer.add_argument("--port", type=int, default=8765)
+    viewer.add_argument("--history", default="~/.strategy-foundry/lab.sqlite3")
     viewer.set_defaults(market_command=launch)
     cmd = parser.add_parser(
         "portfolio-study",
