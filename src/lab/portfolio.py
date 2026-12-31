@@ -1,0 +1,111 @@
+"""Long-only, fractional-share portfolio simulation with next-close fills."""
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from src.data.prices import prepare_daily
+from src.data.providers import MarketDataRequest, checked_symbol
+
+
+@dataclass(frozen=True, order=True)
+class Rule:
+    lookback: int = 63
+    holdings: int = 2
+    rebalance: int = 21
+    style: str = "momentum"
+
+    def __post_init__(self):
+        if self.style not in {"momentum", "reversal", "equal"} or any(
+            type(x) != int or x < 1
+            for x in (self.lookback, self.holdings, self.rebalance)
+        ):
+            raise ValueError("Invalid rule or nonpositive integer parameter")
+
+    @property
+    def name(self):
+        if self.style == "equal":
+            return f"Equal weight / {self.rebalance}d"
+        return f"{self.style.title()} / {self.lookback}d / {self.holdings} assets / {self.rebalance}d"
+
+
+def panel(cache, symbols, benchmark, start, end):
+    names = list(dict.fromkeys(checked_symbol(s) for s in symbols))
+    if not names:
+        raise ValueError("Select at least one asset")
+    benchmark = checked_symbol(benchmark)
+    values = {}
+    for s in dict.fromkeys([*names, benchmark]):
+        df = cache.load(MarketDataRequest(s, start, end))
+        if df is None:
+            raise ValueError(
+                f"Incomplete history for {s}. Sync the requested dates or shorten the study."
+            )
+        values[s] = prepare_daily(df, adjusted=True).close
+    frame = pd.DataFrame(values)
+    if frame.isna().any().any():
+        raise ValueError("Mismatched sessions")
+    return frame[names], frame[benchmark]
+
+
+def target(prices, i, rule):
+    if rule.style == "equal":
+        return np.full(prices.shape[1], 1 / prices.shape[1])
+    scores = prices[i - 1] / prices[i - 1 - rule.lookback] - 1
+    if rule.style == "reversal":
+        scores = -scores
+    picks = np.argsort(-scores, kind="stable")[: rule.holdings]
+    weights = np.zeros(len(scores))
+    weights[picks[scores[picks] > 0]] = 1 / rule.holdings
+    return weights
+
+
+def simulate(frame, rule, start, stop, cost_bps=5):
+    """Index interval [start, stop). Each independent run enters and exits in cash."""
+    prices = frame.to_numpy(dtype=float)
+    if (
+        frame.empty
+        or not frame.index.is_monotonic_increasing
+        or not frame.index.is_unique
+        or not frame.columns.is_unique
+        or not np.isfinite(prices).all()
+        or (prices <= 0).any()
+    ):
+        raise ValueError(
+            "Expected positive finite prices with unique sorted sessions and assets"
+        )
+    if (
+        not 0 <= cost_bps < 10000
+        or not 0 <= start < stop <= len(frame)
+        or stop - start < 2
+    ):
+        raise ValueError("Invalid costs or simulation window")
+    if rule.style != "equal" and (
+        start <= rule.lookback or rule.holdings > len(frame.columns)
+    ):
+        raise ValueError("Insufficient warmup or asset count")
+    weights = np.zeros(prices.shape[1])
+    records = []
+    for i in range(start, stop):
+        growth = 1.0
+        if i > start:
+            marked = weights * prices[i] / prices[i - 1]
+            growth = 1 - weights.sum() + marked.sum()
+            weights = marked / growth
+        turnover = 0.0
+        if i == stop - 1 or (i - start) % rule.rebalance == 0:
+            desired = (
+                np.zeros_like(weights) if i == stop - 1 else target(prices, i, rule)
+            )
+            turnover = np.abs(desired - weights).sum()
+            weights = desired
+        fee = turnover * cost_bps / 10000
+        if fee >= 1:
+            raise ValueError("Trading costs exhaust capital")
+        records.append((growth * (1 - fee) - 1, turnover, fee, weights.sum()))
+    return pd.DataFrame(
+        records,
+        index=frame.index[start:stop],
+        columns=["return", "turnover", "fee", "exposure"],
+    )
