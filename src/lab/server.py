@@ -26,6 +26,11 @@ def server(cache_dir, port, history=None):
             self.send_response(status)
             self.send_header("Content-Type", kind + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            if self.path.startswith("/report/") and status == 200:
+                self.send_header(
+                    "Content-Disposition",
+                    'attachment; filename="Strategy-Foundry-Report.html"',
+                )
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header(
@@ -51,6 +56,14 @@ def server(cache_dir, port, history=None):
                 return self.reply(403, "{}")
             if self.path == "/":
                 return self.reply(200, page(), "text/html")
+            if self.path.startswith("/report/") and history is not None:
+                from .report import render
+
+                try:
+                    data = restore(history, int(self.path.removeprefix("/report/")))
+                    return self.reply(200, render(data), "text/html")
+                except (ValueError, OSError, sqlite3.Error, OverflowError, KeyError):
+                    return self.reply(404, '{"error":"Report unavailable"}')
             if self.path.startswith("/history"):
                 try:
                     if history is None:
