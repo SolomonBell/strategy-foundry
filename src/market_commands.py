@@ -28,6 +28,11 @@ def configure(subparsers):
     test.add_argument("--benchmark", default="SPY")
     test.add_argument("--lookback", type=int, default=20)
     test.add_argument("--cost-bps", type=float, default=5)
+    test.add_argument(
+        "--holdout-start",
+        type=date.fromisoformat,
+        help="Report separate results starting on the first session on or after this date",
+    )
     audit = subparsers.add_parser(
         "audit-universe",
         help="Check historical membership intervals against cached prices",
@@ -62,7 +67,14 @@ def run(args):
             req = MarketDataRequest(args.symbol, args.start, args.end)
             print(
                 json.dumps(
-                    baseline(cache, req, args.benchmark, args.lookback, args.cost_bps)
+                    baseline(
+                        cache,
+                        req,
+                        args.benchmark,
+                        args.lookback,
+                        args.cost_bps,
+                        holdout_start=args.holdout_start,
+                    )
                 )
             )
             return 0

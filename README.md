@@ -244,7 +244,13 @@ When adjusted closes cover every in-sample session in the local daily cache, the
 
 Every `StrategySpec` carries four date fields: `in_sample_start`, `in_sample_end`, `out_of_sample_start`, `out_of_sample_end`. The `AnalysisReport` includes these dates in `supporting_metrics` and references the out-of-sample period in the executive summary when a spec is available.
 
-Full walk-forward backtesting (running the strategy on the OOS period and reporting combined metrics) is not yet implemented.
+For the offline momentum baseline, set a holdout date before examining results. The command reports separate returns, drawdown, round trips and benchmark comparisons for each period.
+
+```bash
+python -m src.cli baseline QQQ --start 2000-01-03 --end 2026-12-29 --holdout-start 2020-01-01 --lookback 20 --cost-bps 5
+```
+
+The first trading day on or after the split begins the holdout. Both periods start in cash and liquidate at their final close. The holdout can use earlier prices to compute its first signal. Its first possible fill is at the first holdout close and incurs entry costs. The split runs one fixed rule. Changing parameters after examining the holdout makes it part of the research sample. Generated LEAN strategies still require separate out-of-sample validation.
 
 ---
 
