@@ -4,7 +4,13 @@
 
 ---
 
-Strategy Foundry has two primary workflows:
+### Local portfolio lab
+
+Run `python -m src.cli lab --cache-dir data/cache` and open [127.0.0.1:8765](http://127.0.0.1:8765/). The [research lab guide](docs/research-lab.md) covers the cache, command line, training model, risk measures and assumptions. This separate workflow uses local daily prices without hosted AI, cloud jobs or Docker.
+
+### Generated strategies
+
+Strategy Foundry has two primary generation workflows:
 
 - **Strategy from Edge** — you describe a trading idea in plain English; the platform implements it, validates it, backtests it, and delivers a scored analysis report.
 - **Research Campaign** — the platform autonomously generates, backtests, and ranks a population of strategy candidates, learning from failures to improve each iteration.
