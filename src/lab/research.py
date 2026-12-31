@@ -5,7 +5,8 @@ from pathlib import Path
 from src.data.cache import DataCache
 from .portfolio import panel
 from .compare import compare
-from .search import learner, candidates
+from .search import candidates
+from .campaign import campaign, expand
 from .scenarios import bootstrap
 
 
@@ -22,6 +23,7 @@ def study(
     test=126,
     cost=5.0,
     trials=6,
+    rounds=1,
     paths=1000,
     seed=42,
     lookback=0,
@@ -77,7 +79,18 @@ def study(
         if capital
         else cost
     )
-    result = compare(prices, ref, rules, train, test, execution, learner(trials))
+    if rounds != 1 and lookback:
+        raise ValueError("Set lookback to 0 to enable refinement")
+    select = campaign(rules, trials, rounds)
+    result = compare(
+        prices,
+        ref,
+        expand(rules) if rounds > 1 else rules,
+        train,
+        test,
+        execution,
+        select,
+    )
     result["scenarios"] = bootstrap(result, paths=paths, seed=seed)
     result["settings"] = dict(
         symbols=list(prices.columns),
@@ -90,6 +103,7 @@ def study(
         holdings=holdings,
         rebalance=rebalance,
         trials=trials,
+        rounds=rounds,
         paths=paths,
         seed=seed,
         lookback=lookback,
