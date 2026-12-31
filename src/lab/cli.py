@@ -3,6 +3,20 @@ import sys
 
 
 def configure(parser):
+    verify = parser.add_parser(
+        "verify-lab",
+        help="Compare a fixed rule with LEAN portfolio and indicator libraries (.NET 10)",
+    )
+    verify.add_argument("symbols", nargs="+")
+    verify.add_argument("--cache-dir", default="data/cache")
+    verify.add_argument("--start", required=True)
+    verify.add_argument("--end", required=True)
+    verify.add_argument("--cost", type=float, default=5.0)
+    verify.add_argument("--lookback", type=int, default=63)
+    verify.add_argument("--holdings", type=int, default=1)
+    verify.add_argument("--rebalance", type=int, default=21)
+    verify.add_argument("--style", choices=["momentum", "reversal"], default="momentum")
+    verify.set_defaults(market_command=verify_run)
     viewer = parser.add_parser("lab", help="Open a local-only research dashboard")
     viewer.add_argument("--cache-dir", default="data/cache")
     viewer.add_argument("--port", type=int, default=8765)
@@ -25,6 +39,12 @@ def configure(parser):
     ).items():
         cmd.add_argument("--" + k, type=int, default=v)
     cmd.set_defaults(market_command=run)
+
+
+def verify_run(args):
+    from .verify import run as verify_portfolio
+
+    return verify_portfolio(args)
 
 
 def launch(args):
