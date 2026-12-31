@@ -46,3 +46,15 @@ python -m src.cli audit-universe intervals.csv --start 2010-01-04 --end 2020-12-
 ```
 
 A one-day window selects that date's members. A range checks each overlapping membership interval against local daily data, including removals. A nonzero exit signals unresolved coverage or an empty universe. Verify reused symbols against an independent identifier. An index removal does not imply a delisting. This tool cannot infer merger proceeds, cash payouts or terminal delisting returns. Obtain those separately before using historical constituents for performance research. No dynamic rebalancing is added to LEAN.
+
+## Rolling tests and cost sensitivity
+
+After downloading both series, run the following command. Choose an unused report filename.
+
+```bash
+python -m src.cli rolling-baseline QQQ --benchmark SPY --start 2000-01-03 --end 2026-12-29 --lookback 20 --window 252 --step 63 --costs-bps 0 5 10 --html rolling.html > rolling.json
+```
+
+Open the HTML locally. The JSON contains every window for further analysis. The newest window ends at the last requested session. Earlier windows step backward by 63 trading sessions. Each needs a full 252 sessions plus 21 prior closes for the signal and execution delay. Each starts in cash, can fill at its first close and liquidates on the last close. Round trips pay costs twice. Comparing with SPY includes the difference between the two assets. Use QQQ as the benchmark to compare timing against holding the same asset.
+
+The windows overlap, so their outcomes are correlated. Never compound the rows. This fixed-rule sensitivity check does not retrain, select a winner or run generated LEAN code.

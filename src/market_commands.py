@@ -33,15 +33,26 @@ def configure(subparsers):
         type=date.fromisoformat,
         help="Report separate results starting on the first session on or after this date",
     )
+    roll = subparsers.add_parser(
+        "rolling-baseline",
+        help="Compare a fixed momentum rule over multiple windows and costs",
+    )
+    roll.add_argument("symbol")
+    roll.add_argument("--benchmark", default="SPY")
+    roll.add_argument("--lookback", type=int, default=20)
+    roll.add_argument("--window", type=int, default=252)
+    roll.add_argument("--step", type=int, default=63)
+    roll.add_argument("--costs-bps", nargs="+", type=float, default=[0, 5, 10])
+    roll.add_argument("--html", type=Path, help="Save a new standalone local report")
     audit = subparsers.add_parser(
         "audit-universe",
         help="Check historical membership intervals against cached prices",
     )
     audit.add_argument("intervals", type=Path)
-    for cmd in [test, audit]:
+    for cmd in [test, audit, roll]:
         cmd.add_argument("--start", required=True, type=date.fromisoformat)
         cmd.add_argument("--end", required=True, type=date.fromisoformat)
-    for cmd in [check, test, audit]:
+    for cmd in [check, test, audit, roll]:
         cmd.add_argument("--cache-dir", default=Path("data/cache"), type=Path)
         cmd.set_defaults(market_command=run)
 
@@ -63,6 +74,28 @@ def run(args):
             result = compare(cache, args.symbol, ref, args.tolerance_bps)
             print(json.dumps(result))
             return int(not result["passed"])
+        if args.command == "rolling-baseline":
+            from src.data.rolling import rolling
+            from src.data.rolling_report import render
+
+            req = MarketDataRequest(args.symbol, args.start, args.end)
+            result = rolling(
+                cache,
+                req,
+                args.benchmark,
+                args.lookback,
+                args.costs_bps,
+                args.window,
+                args.step,
+            )
+            if args.html:
+                if args.html.suffix.lower() != ".html":
+                    raise ValueError("Report must end in .html")
+                html = render(result)
+                with args.html.open("x", encoding="utf-8") as out:
+                    out.write(html)
+            print(json.dumps(result, allow_nan=False))
+            return 0
         if args.command == "baseline":
             req = MarketDataRequest(args.symbol, args.start, args.end)
             print(
