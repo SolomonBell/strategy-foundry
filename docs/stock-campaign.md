@@ -43,7 +43,14 @@ python -m scripts.stock_campaign --cache-dir data/cache --output /tmp/foundry-re
 python -m scripts.audit_campaign /tmp/foundry-results
 ```
 
-The first command writes the eight study files, eight HTML reports and a campaign summary. The second checks timing, training choices, daily paths, benchmark alignment, annualization, drawdown and adjusted p-values.
+If you need the prices, sync them first. The provider may throttle large downloads. The commands reuse the local cache.
+
+```bash
+python -m src.cli sync-data --symbols-file docs/stock-universe.txt --start 2015-01-01 --end 2026-12-29
+python -m src.cli sync-data SPY --start 2015-01-01 --end 2026-12-29
+```
+
+The campaign command writes the eight study files, eight HTML reports and a campaign summary. The audit checks timing, training choices, daily paths, benchmark alignment, annualization, drawdown and adjusted p-values.
 
 ## Audit findings
 

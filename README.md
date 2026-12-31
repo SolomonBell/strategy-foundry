@@ -1,16 +1,29 @@
 # Strategy Foundry
 
-**An AI-powered quantitative research platform that translates trading ideas into backtested strategies — and autonomously discovers new ones.**
+Test a trading idea on historical prices, inspect which rules won on training data and compare their performance on later dates. The local portfolio lab uses cached daily bars, a rule-based English parser and a bounded search. It runs without a hosted model or trading account.
 
----
+[Install locally](#installation) · [Research guide](docs/research-lab.md) · [250-stock results](docs/stock-campaign.md) · [Full LEAN replay](docs/research-lab.md#full-engine-replay)
 
-### Local portfolio lab
+![Four-ETF study with a daily equity curve, SPY benchmark and forward test outcomes](docs/images/portfolio-lab.png)
 
-Run `python -m src.cli lab --cache-dir data/cache` and open [127.0.0.1:8765](http://127.0.0.1:8765/). The [research lab guide](docs/research-lab.md) covers the cache, command line, training model, risk measures and assumptions. This separate workflow uses local daily prices without hosted AI, cloud jobs or Docker.
+### Try a study
+
+After [setup](#installation), enter “Test momentum on QQQ, TLT, GLD and IWM, top 2 monthly vs SPY at 5 bps”. Review the parsed settings and choose **Run study**. The chart shows returns on later windows. The research log records the training decisions. Use **Diagnostics** to inspect concentration, drawdowns, trading costs and statistical tests.
+
+<details>
+<summary>View the diagnostics screen</summary>
+
+![Diagnostics showing a training-to-test Sharpe decline and one-position warnings](docs/images/diagnostics.png)
+
+</details>
+
+### What the research showed
+
+Across [eight experiments on 250 stocks](docs/stock-campaign.md), none of the adaptive rules showed statistically significant excess returns over SPY. Momentum produced a 20.92% annualized return alongside a 70.02% drawdown. The study uses a survivor-biased stock list. The screenshots show a separate four-ETF example.
 
 ### Generated strategies
 
-Strategy Foundry has two primary generation workflows:
+The optional generation pipeline supports two workflows. Check provider costs before enabling a hosted model.
 
 - **Strategy from Edge** — you describe a trading idea in plain English; the platform implements it, validates it, backtests it, and delivers a scored analysis report.
 - **Research Campaign** — the platform autonomously generates, backtests, and ranks a population of strategy candidates, learning from failures to improve each iteration.
@@ -262,35 +275,47 @@ The first trading day on or after the split begins the holdout. Both periods sta
 
 ## Installation
 
-### Prerequisites
+### Local dashboard on macOS or Linux
 
-- Python 3.12+
-- Docker (for real LEAN backtesting)
-- `lean` CLI (`pip install lean`)
-- Anthropic API key (for `--provider claude` mode)
-
-### Setup
+Use Git and Python 3.12. Run these commands in a terminal.
 
 ```bash
-git clone https://github.com/SolomonBell/strategy-foundry
+git clone https://github.com/SolomonBell/strategy-foundry.git
 cd strategy-foundry
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env   # add ANTHROPIC_API_KEY
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip check
 ```
 
-### `.env` configuration
+On Windows, create the environment with `py -3.12 -m venv .venv` and activate with `.\.venv\Scripts\Activate.ps1` in PowerShell.
 
-```
-ANTHROPIC_API_KEY=sk-ant-...
-ANTHROPIC_MODEL=claude-sonnet-5   # or claude-haiku-4-5-20251001 for lower cost
-```
-
-### LEAN workspace
+With no cache yet, download the five daily histories for the example. Skip the sync if you have the prices already.
 
 ```bash
-mkdir lean-workspace && cd lean-workspace
-lean init          # creates lean.json
+python -m src.cli sync-data QQQ TLT GLD IWM SPY --start 2015-01-01 --end 2026-12-29
+python -m src.cli lab --cache-dir data/cache
+```
+
+Open [127.0.0.1:8765](http://127.0.0.1:8765/). Stop with Ctrl+C. The lab binds to loopback and saves versions in `~/.strategy-foundry/lab.sqlite3`. No API key or Docker daemon is needed.
+
+- **Existing data** — pass the directory containing `daily/` to `--cache-dir`. Keep your prices and study database private.
+- **Incomplete history** — check the benchmark and all asset dates. Retry the sync after provider rate limits expire or choose a shorter shared period.
+- **Port already in use** — add `--port 8766` and open [127.0.0.1:8766](http://127.0.0.1:8766/).
+
+### Optional integrations
+
+| Workflow | Additional setup |
+| --- | --- |
+| [Engine replay](docs/research-lab.md#full-engine-replay) | .NET 10 SDK, NuGet access, LEAN reference files and four cached ETFs. Review the dependency advisory in the guide. |
+| Generated LEAN projects | Running Docker daemon, LEAN CLI, initialized workspace and local prices |
+| Claude generation | Copy `.env.example` to `.env` in a fresh checkout and set `ANTHROPIC_API_KEY`. Hosted calls may cost money. |
+
+For generated projects only, initialize a workspace from the repository root.
+
+```bash
+mkdir -p lean-workspace
+(cd lean-workspace && lean init)
 ```
 
 ### Fetch market data
@@ -310,7 +335,7 @@ python -m src.cli convert-data SPY --workspace-dir lean-workspace
 
 ### Strategy from Edge
 
-Describe your trading idea in plain English. The platform implements it faithfully.
+Describe your trading idea in plain English. Inspect the generated specification before relying on its interpretation.
 
 ```bash
 # Simulated backtest (fast, no Docker required)
@@ -443,7 +468,7 @@ strategy-foundry/
 
 ## Testing
 
-The test suite has **5,500 tests** covering every module, with zero LLM calls, zero network calls, and zero backtest execution in tests.
+Run the suite from the project root. The Docker integration test skips when its LEAN CLI or image is unavailable. The [full engine replay](docs/research-lab.md#full-engine-replay) runs separately.
 
 ```bash
 .venv/bin/pytest                  # full suite
@@ -467,6 +492,10 @@ The test suite has **5,500 tests** covering every module, with zero LLM calls, z
 ---
 
 ## Limitations
+
+The local lab uses end-of-day fractional fills, modelled costs and a user-supplied universe. Its paired strategy has simplified borrowing and no margin or locate checks. Historical performance is sensitive to survivor selection and the dates chosen.
+
+The following constraints apply to the generated StrategySpec pipeline.
 
 - **Factor types are constrained.** Supported: `momentum`, `return_lookback`, `sma_distance`, `rsi`, `historical_volatility`, `atr`. Options, futures, cross-asset signals, and earnings-based factors are not yet implemented.
 - **Long-only, daily rebalancing only.** Short selling and intraday rebalancing are not supported.
