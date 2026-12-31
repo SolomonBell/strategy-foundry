@@ -41,6 +41,8 @@ def compare(
                 **m,
                 excess_pp=m["total_pct"] - base["total_pct"],
                 turnover=float(path.turnover.sum()),
+                peak_participation_pct=float(path.participation.max()),
+                cost_drag_pct=float(100 * (1 - (1 - path.fee).prod())),
                 exposure_pct=float(path.exposure.mean() * 100),
             )
         )

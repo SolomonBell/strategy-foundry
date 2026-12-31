@@ -34,6 +34,26 @@ def configure(parser):
         "--style", choices=["momentum", "reversal", "both"], default="both"
     )
     cmd.add_argument("--cost", type=float, default=5.0, help="Basis points per side")
+    cmd.add_argument(
+        "--capital",
+        type=float,
+        default=0.0,
+        help="Initial dollars per block, zero for flat fees only",
+    )
+    cmd.add_argument("--spread", type=float, default=0.0, help="Full spread in bps")
+    cmd.add_argument(
+        "--impact",
+        type=float,
+        default=0.0,
+        help="Square-root impact coefficient in bps",
+    )
+    cmd.add_argument(
+        "--participation",
+        type=float,
+        default=1.0,
+        help="Maximum percent of 20-session dollar volume",
+    )
+    cmd.add_argument("--lookback", type=int, default=0)
     for k, v in dict(
         holdings=2, rebalance=21, train=504, test=126, trials=6, paths=1000, seed=42
     ).items():

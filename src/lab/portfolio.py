@@ -64,6 +64,14 @@ def target(prices, i, rule):
 
 def simulate(frame, rule, start, stop, cost_bps=5):
     """Index interval [start, stop). Each independent run enters and exits in cash."""
+    from .execution import Execution
+
+    model = cost_bps if isinstance(cost_bps, Execution) else None
+    if model is not None:
+        if list(model.adv.columns) != list(frame.columns):
+            raise ValueError("Mismatched volume assets")
+        cost_bps = model.commission
+    nav = model.capital if model else 1.0
     prices = frame.to_numpy(dtype=float)
     if (
         frame.empty
@@ -94,19 +102,25 @@ def simulate(frame, rule, start, stop, cost_bps=5):
             marked = weights * prices[i] / prices[i - 1]
             growth = 1 - weights.sum() + marked.sum()
             weights = marked / growth
-        turnover = 0.0
+        turnover = fee = peak = 0.0
         if i == stop - 1 or (i - start) % rule.rebalance == 0:
             desired = (
                 np.zeros_like(weights) if i == stop - 1 else target(prices, i, rule)
             )
-            turnover = np.abs(desired - weights).sum()
+            orders = np.abs(desired - weights)
+            turnover = orders.sum()
+            fee, peak = (
+                model.charge(orders, nav * growth, frame.index[i])
+                if model
+                else (turnover * cost_bps / 10000, 0.0)
+            )
             weights = desired
-        fee = turnover * cost_bps / 10000
+        nav *= growth * (1 - fee)
         if fee >= 1:
             raise ValueError("Trading costs exhaust capital")
-        records.append((growth * (1 - fee) - 1, turnover, fee, weights.sum()))
+        records.append((growth * (1 - fee) - 1, turnover, fee, weights.sum(), peak))
     return pd.DataFrame(
         records,
         index=frame.index[start:stop],
-        columns=["return", "turnover", "fee", "exposure"],
+        columns=["return", "turnover", "fee", "exposure", "participation"],
     )

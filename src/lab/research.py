@@ -25,6 +25,10 @@ def study(
     paths=1000,
     seed=42,
     lookback=0,
+    capital=0.0,
+    spread=0.0,
+    impact=0.0,
+    participation=1.0,
 ):
     if (
         not isinstance(symbols, list)
@@ -50,7 +54,30 @@ def study(
     if type(lookback) != int or not 0 <= lookback <= 1260:
         raise ValueError("Lookback must be 0–1260")
     rules = candidates(len(prices.columns), holdings, style, rebalance, lookback)
-    result = compare(prices, ref, rules, train, test, cost, learner(trials))
+    from .execution import Execution, liquidity
+
+    if (
+        not all(
+            type(x) in (int, float) for x in (capital, spread, impact, participation)
+        )
+        or not 0 < participation <= 100
+    ):
+        raise ValueError("Invalid liquidity settings")
+    if not capital and (spread or impact):
+        raise ValueError("Provide capital to enable spread and impact")
+    execution = (
+        Execution(
+            cost,
+            capital,
+            spread,
+            impact,
+            participation,
+            liquidity(DataCache(Path(cache_dir)), prices.columns, a, b),
+        )
+        if capital
+        else cost
+    )
+    result = compare(prices, ref, rules, train, test, execution, learner(trials))
     result["scenarios"] = bootstrap(result, paths=paths, seed=seed)
     result["settings"] = dict(
         symbols=list(prices.columns),
@@ -66,6 +93,10 @@ def study(
         paths=paths,
         seed=seed,
         lookback=lookback,
+        capital=capital,
+        spread=spread,
+        impact=impact,
+        participation=participation,
         style=style,
     )
     return result
