@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strategy Foundry · Portfolio lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f2;color:#172d33;font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums;--green:#007c68;--line:#dce3e0;--gray:#586970}
+main,header>div{width:min(1180px,93%);margin:auto}header{background:#112d34;color:white}header>div,.row,nav,.legend{display:flex;align-items:center;gap:13px;flex-wrap:wrap}header>div{height:64px;font-size:17px;letter-spacing:-.5px}header small{margin-left:auto;color:#acebd7;letter-spacing:1.3px;font:12px monospace}
+.row{justify-content:space-between}main{padding:30px 0 55px}h1,h2,p{margin:0}h1{font-size:clamp(28px,4vw,36px);letter-spacing:-1.4px}h2{font-size:18px;letter-spacing:-.45px}small,p,label{color:var(--gray)}p{margin:5px 0}button,input,select{font:inherit;border-radius:7px;background:white;border:1px solid #cdd8d4;color:inherit;padding:9px 13px;max-width:100%}button,select{cursor:pointer}button:hover{background:#ecf4f1}button:disabled{opacity:.55;cursor:wait}.primary{color:white;background:var(--green);border-color:transparent;font-weight:600}.primary:hover{background:#005f52}
+section,form,.metrics{border:1px solid var(--line);border-radius:13px;background:white;margin:16px 0;overflow:hidden}section,form{padding:21px 24px}.metrics,.fields{display:grid;grid-template-columns:repeat(4,1fr)}.metrics>div{padding:18px 23px;border-right:1px solid var(--line)}.metrics>div:last-child{border:0}.metrics span{font-size:clamp(21px,2.4vw,29px);font-weight:600;display:block;letter-spacing:-.8px;margin:3px 0}.metrics b{font-size:12px;color:var(--gray);font-weight:500}small{font-size:12px}.fields{gap:14px;margin:15px 0}.fields label{display:flex;flex-direction:column;font-size:12px;gap:5px;min-width:0}input,select{font-size:14px;color:#15363a}#symbols{grid-column:span 2}nav{margin-top:24px;border-bottom:1px solid var(--line)}nav button,.ranges button{border:none;background:none;font-weight:500;color:var(--gray);border-radius:0}nav button.active{color:var(--green);box-shadow:inset 0 -3px var(--green)}.ranges{background:#f0f3f2;border-radius:8px;padding:3px}.ranges button{padding:5px 11px;font-size:12px}.ranges .active{background:white;border-radius:6px;box-shadow:0 1px 4px #1332;color:#123}
+.legend{margin:14px 0;font-size:13px;color:#3e5257}.legend b{display:inline-block;width:19px;height:3px;border-radius:3px;margin-right:6px;vertical-align:middle}.legend span:last-child{margin-left:auto;font-size:12px}
+canvas{width:100%;height:300px;display:block}#plot{position:relative}#tip{position:absolute;pointer-events:none;background:#112d34;color:white;padding:10px 13px;border-radius:7px;top:10px;font-size:12px}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right;margin:12px 0}td,th{padding:12px 10px;border-bottom:1px solid #edf0ee}th{color:var(--gray);font-size:12px;background:#f5f7f6;font-weight:600}td:first-child,th:first-child{text-align:left}tr.focus{background:#e6f6f0;color:#006957}#rank tbody tr{cursor:pointer}tbody tr:hover{background:#f1f6f5}.neg,#error{color:#a53a24}.pos{color:var(--green)}[hidden]{display:none!important}#error{margin:10px 0}footer{color:var(--gray);font-size:12px;margin-top:15px}#empty{padding:38px 0}a{color:var(--green)}
+@media(max-width:730px){.metrics,.fields{grid-template-columns:repeat(2,1fr)}.metrics>div{padding:13px;border-bottom:1px solid var(--line)}section,form{padding:14px}nav{gap:1px}nav button{padding:10px 7px;font-size:13px}main{padding-top:17px}header small{font-size:10px}header>div{gap:7px;font-size:15px}canvas{height:245px}.legend span:last-child{margin-left:0}.legend{gap:8px}.fields{gap:9px}.row select{width:100%}}
+</style></head>
+<body><header><div><svg width="31" height="30" viewBox="0 0 32 30" aria-hidden="true"><path fill="#71e2c0" d="M1 5L11 0H31L21 6H1ZM1 15L11 10H25L15 16H1ZM1 25L11 20H18L8 26H1Z"/></svg><strong>Strategy Foundry</strong><small id="badge">● LOCAL RESEARCH</small></div></header>
+<main><div class="row"><div><h1>Portfolio lab</h1><p id="summary">Test portfolio rules against a benchmark using daily closing prices.</p></div>
+<div class="row"><button id="download" hidden>Export JSON ↓</button><button class="primary" id="edit">Study settings</button></div></div>
+<form id="form" hidden><div class="row"><h2>Study settings</h2><small id="cache"></small></div>
+<div class="fields">
+<label id="symbols">Assets<input name="symbols" required value="QQQ, TLT, GLD, IWM"></label>
+<label>Benchmark<input name="benchmark" required value="SPY"></label>
+<label>Rule family<select name="style"><option value="both">Momentum + reversal</option><option value="momentum">Momentum</option><option value="reversal">Reversal</option></select></label>
+<label>Start<input type="date" name="start" required value="2015-01-01"></label><label>End<input type="date" name="end" required value="2026-12-29"></label>
+<label>Max holdings<input type="number" name="holdings" min="1" value="2" required></label>
+<label>Cost per side (bps)<input name="cost" type="number" value="5" step=".1" min="0" max="1000" required></label>
+<label>Training sessions<input name="train" type="number" value="504" min="126" max="5040" required></label>
+<label>Test sessions<input name="test" type="number" value="126" min="21" max="1260" required></label>
+<label>Rebalance every (sessions)<input name="rebalance" type="number" value="21" min="1" max="252" required></label>
+<label>Trials per window<input name="trials" type="number" value="6" min="1" max="24" required></label></div>
+<div class="row"><p>Uses only cached data. Set holdings to 1 for a single ticker.</p><button class="primary" id="run">Run study →</button></div></form>
+<div id="error" role="alert"></div>
+<div id="empty">Choose a basket and run a study to compare results.</div>
+<div id="results" hidden><nav><button class="active">Performance</button><button>Risk scenarios</button><button>Research log</button></nav>
+<div class="tab">
+<div class="metrics" id="metrics"></div>
+<section><div class="row"><h2>Growth of $10,000</h2><div class="ranges" id="ranges"><button data-days="252">1Y</button><button data-days="756">3Y</button><button data-days="1260">5Y</button><button class="active" data-days="0">All</button></div></div>
+<div class="legend" id="legend"></div><div id="plot"><canvas id="chart" aria-label="Growth of the selected portfolio and benchmark across test windows"></canvas><div id="tip" hidden></div></div>
+<small id="note"></small></section>
+<section><div class="row"><h2>Strategy comparison</h2><small>Full test period · ranked by Sharpe</small></div><p>Select a row to chart it against the benchmark.</p><div class="scroll" id="rank"></div></section></div>
+<div class="tab" hidden><div class="metrics" id="sim"></div><section><h2>Walk-forward scenarios</h2><p id="method"></p><div class="scroll" id="quantiles"></div><p>These paths resample historical returns and cannot predict future results.</p></section></div>
+<div class="tab" hidden><section><div class="row"><h2>Training decisions</h2><select id="fold"></select></div><p id="decision"></p><div id="trace" class="scroll"></div><p>A local linear model balances expected reward with uncertainty. It adjusts the next trial using training Sharpe and drawdown. The highest training Sharpe among tested rules wins.</p></section><section><h2>Forward windows</h2><div class="scroll" id="windows"></div></section></div>
+<footer id="foot"></footer></div></main>
+<script>
+const snapshot=/*REPORT*/null;
+const el=id=>document.getElementById(id),all=q=>Array.from(document.querySelectorAll(q)),txt=(id,x)=>el(id).textContent=x;
+let R,selected='Walk-forward',days=0;
+const num=x=>x==null?'—':x.toFixed(2),pct=x=>x==null?'—':num(x)+'%',money=x=>'$'+Math.round(x).toLocaleString('en-US');
+function table(id,headers,rows){
+const t=document.createElement('table'),head=t.createTHead().insertRow(),body=t.createTBody();
+headers.forEach(h=>{let th=document.createElement('th');th.textContent=h;head.append(th)});
+rows.forEach(values=>{let tr=body.insertRow();values.forEach(v=>tr.insertCell().textContent=v)});el(id).replaceChildren(t)}
+function cards(id,data){el(id).replaceChildren(...data.map(([key,value,note])=>{let d=document.createElement('div');for(let [tag,text] of [['b',key],['span',value],['small',note]]){let e=document.createElement(tag);e.textContent=text;d.append(e)}return d}))}
+function showTab(i){all('.tab').forEach((n,j)=>n.hidden=i!==j);all('nav button').forEach((n,j)=>n.classList.toggle('active',i===j));if(i===0)draw()}
+all('nav button').forEach((b,i)=>b.onclick=()=>showTab(i));
+all('#ranges button').forEach(b=>b.onclick=()=>{days=+b.dataset.days;all('#ranges button').forEach(n=>n.classList.toggle('active',n===b));draw()});
+function choose(name){
+selected=name;const m=R.ranking.find(x=>x.name===name),b=R.benchmark;
+cards('metrics',[['Total return',pct(m.total_pct),num(m.excess_pp)+' pp vs '+R.settings.benchmark],['Annualized return',pct(m.cagr_pct),'Benchmark '+pct(b.cagr_pct)],['Sharpe ratio',num(m.sharpe),'Sortino '+num(m.sortino)],['Max drawdown',pct(m.drawdown_pct),'Benchmark '+pct(b.drawdown_pct)]]);
+all('#rank tbody tr').forEach((tr,i)=>tr.classList.toggle('focus',R.ranking[i].name===name));draw()}
+function draw(pointer){
+if(!R||el('chart').offsetWidth===0)return;
+const c=el('chart'),w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio||1;
+c.width=w*d;c.height=h*d;const g=c.getContext('2d');g.scale(d,d);
+const first=Math.max(0,R.dates.length-(days||R.dates.length)),dates=R.dates.slice(first);
+const series=[selected,'Benchmark'].map(k=>R.curves[k].slice(first).map(v=>10000*v/(first?R.curves[k][first-1]:1)));
+const vals=series.flat(),lo=Math.min(...vals),hi=Math.max(...vals),pad=Math.max((hi-lo)*.09,10),bottom=lo-pad,top=hi+pad;
+const X=i=>57+(w-68)*i/(dates.length-1),Y=v=>10+(h-39)*(top-v)/(top-bottom);
+g.font='11px system-ui';g.fillStyle='#607277';g.lineWidth=1;
+for(let i=0;i<5;i++){let v=bottom+(top-bottom)*i/4,y=Y(v);g.fillText(money(v),0,y+4);g.strokeStyle='#e4ebe8';g.beginPath();g.moveTo(56,y);g.lineTo(w-10,y);g.stroke()}
+let ticks=w<520?3:6;
+for(let j=0;j<ticks;j++){let i=Math.round(j*(dates.length-1)/(ticks-1));g.textAlign=j===ticks-1?'right':j?'center':'left';g.fillText(dates[i].slice(0,7),X(i),h-5)}
+const colors=['#007c68','#b27229'];
+for(let j of [1,0]){g.beginPath();series[j].forEach((v,i)=>g.lineTo(X(i),Y(v)));g.strokeStyle=colors[j];g.lineWidth=j?1.6:2;g.stroke();
+if(!j){g.lineTo(X(dates.length-1),h-29);g.lineTo(X(0),h-29);g.closePath();let fill=g.createLinearGradient(0,0,0,h);fill.addColorStop(0,'#007c6835');fill.addColorStop(1,'#007c6802');g.fillStyle=fill;g.fill()}}
+const tip=el('tip');tip.hidden=pointer==null;
+if(pointer!=null){const i=Math.min(dates.length-1,Math.max(0,Math.round((pointer-57)/(w-68)*(dates.length-1))));
+g.strokeStyle='#849395';g.lineWidth=1;g.beginPath();g.moveTo(X(i),10);g.lineTo(X(i),h-29);g.stroke();
+series.forEach((s,j)=>{g.fillStyle=colors[j];g.beginPath();g.arc(X(i),Y(s[i]),4,0,7);g.fill()});
+tip.style.left=Math.max(0,Math.min(w-200,X(i)+10))+'px';tip.textContent=dates[i]+' · '+money(series[0][i])+' / '+money(series[1][i])}
+const legend=el('legend');legend.replaceChildren();
+[selected,R.settings.benchmark,dates[0]+' — '+dates.at(-1)].forEach((s,i)=>{const span=document.createElement('span');if(i<2){let mark=document.createElement('b');mark.style.background=colors[i];span.append(mark)}span.append(s);legend.append(span)});
+txt('note','Chart rebased to the selected range. Metrics above cover all test windows.')}
+el('chart').onpointermove=e=>draw(e.offsetX);el('chart').onpointerleave=()=>draw();window.onresize=()=>draw();
+function log(){const f=R.folds[el('fold').value];txt('decision','Trained '+f.train_start+' to '+f.train_end+' · Selected '+f.name);
+table('trace',['Trial','Rule','Training Sharpe','Reward','Assessment'],f.trace.map((t,i)=>[i+1,t.rule,num(t.training_sharpe),num(t.reward),t.critique]))}
+el('fold').onchange=log;
+function render(r){
+R=r;el('results').hidden=false;el('empty').hidden=true;el('download').hidden=false;el('form').hidden=true;
+const s=r.settings,m=r.scenarios;
+txt('summary',s.symbols.join(' · ')+'   /   '+r.folds.length+' test windows   /   '+s.cost+' bps per side');
+txt('foot',s.train+' training sessions · '+s.test+' test sessions per window · '+r.unused+' trailing sessions excluded. Each window resets to cash. Benchmark returns use the same within-window dates. Historical research only.');
+table('rank',['Strategy','Return','CAGR','Sharpe','Sortino','Calmar','Beta','Volatility','Max DD'],r.ranking.map(x=>[x.name,pct(x.total_pct),pct(x.cagr_pct),num(x.sharpe),num(x.sortino),num(x.calmar),num(x.beta),pct(x.volatility_pct),pct(x.drawdown_pct)]));
+all('#rank tbody tr').forEach((tr,i)=>{tr.tabIndex=0;tr.onclick=()=>{choose(r.ranking[i].name);el('metrics').scrollIntoView()};tr.onkeydown=e=>{if(e.key==='Enter')tr.click()}});
+cards('sim',[['Median return',pct(m.return_pct[1]),m.horizon+' sessions'],['Loss frequency',pct(m.loss_pct),'Across simulated paths'],['Beat benchmark',pct(m.beat_pct),'Paired scenarios'],['Drawdown',pct(m.drawdown_p95_pct),'95th percentile']]);
+txt('method',m.paths+' paths · '+m.block+'-session blocks · Seed '+m.seed+' · Portfolio and benchmark use the same sampled dates.');
+table('quantiles',['Return distribution','5th percentile','Median','95th percentile'],[['Walk-forward',...m.return_pct.map(pct)]]);
+el('fold').replaceChildren(...r.folds.map((f,i)=>new Option(f.start+' → '+f.end,i)));el('fold').selectedIndex=r.folds.length-1;log();
+table('windows',['Test start','Test end','Selected rule','Training Sharpe','Test Sharpe','Test return'],r.folds.map(f=>[f.start,f.end,f.name,num(f.train_metrics.sharpe),num(f.test_metrics.sharpe),pct(f.test_metrics.total_pct)]));
+selected='Walk-forward';showTab(0);choose(selected)}
+el('download').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(R)],{type:'application/json'}));a.download='portfolio-study.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+el('edit').onclick=()=>el('form').hidden=!el('form').hidden;
+el('form').onsubmit=async e=>{e.preventDefault();const opt=Object.fromEntries(new FormData(e.target));for(const n of all('input[type=number]'))opt[n.name]=Number(n.value);opt.symbols=opt.symbols.trim().split(/[,\s]+/);
+el('run').disabled=true;txt('run','Testing windows…');txt('error','');
+try{let res=await fetch('/study',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(opt)});let result=await res.json();if(!res.ok)throw Error(result.error);render(result)}catch(err){txt('error',err.message)}finally{el('run').disabled=false;txt('run','Run study →')}};
+if(snapshot){el('edit').hidden=true;txt('badge','● SAVED STUDY');render(snapshot)}else{el('form').hidden=false;fetch('/symbols').then(x=>x.json()).then(a=>txt('cache',a.length?a.length+' cached symbols':'No prices found. Set --cache-dir to the folder containing daily/.'))}
+</script></body></html>

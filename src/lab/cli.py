@@ -3,6 +3,10 @@ import sys
 
 
 def configure(parser):
+    viewer = parser.add_parser("lab", help="Open a local-only research dashboard")
+    viewer.add_argument("--cache-dir", default="data/cache")
+    viewer.add_argument("--port", type=int, default=8765)
+    viewer.set_defaults(market_command=launch)
     cmd = parser.add_parser(
         "portfolio-study",
         help="Offline walk-forward portfolio study with local model search",
@@ -21,6 +25,12 @@ def configure(parser):
     ).items():
         cmd.add_argument("--" + k, type=int, default=v)
     cmd.set_defaults(market_command=run)
+
+
+def launch(args):
+    from .server import serve
+
+    return serve(args)
 
 
 def run(args):

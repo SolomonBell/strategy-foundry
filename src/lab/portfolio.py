@@ -27,7 +27,8 @@ class Rule:
     def name(self):
         if self.style == "equal":
             return f"Equal weight / {self.rebalance}d"
-        return f"{self.style.title()} / {self.lookback}d / {self.holdings} assets / {self.rebalance}d"
+        unit = "asset" if self.holdings == 1 else "assets"
+        return f"{self.style.title()} / {self.lookback}d / {self.holdings} {unit} / {self.rebalance}d"
 
 
 def panel(cache, symbols, benchmark, start, end):
