@@ -99,4 +99,7 @@ def study(
         participation=participation,
         style=style,
     )
+    from .diagnostics import diagnostics
+
+    result["diagnostics"] = diagnostics(result, seed)
     return result
