@@ -8,7 +8,7 @@
 
 3. Claude-backed research commands now default to real LEAN execution. Mock mode remains an offline demo with a visible warning. Synthetic results skip automatic market benchmarks. Daily ZIP export validates trading sessions and supports explicit adjusted OHLC. Verified SPY conversion locally and exercised the CLI with deterministic data. Docker and LEAN execution remain unverified.
 
-4. Added a local close comparison, a real-price reference backtest and historical membership auditing. The full S&P 500 interval file exercised 1,421 intervals in the test window. Many former tickers lack independently verified prices. The audit reports them instead of silently removing them. The Alpha Vantage path was tested with fixtures, without sending a key.
+4. Added a local close comparison, a real-price reference backtest and historical membership auditing. The full S&P 500 interval file exercised 1,421 intervals in the test window. Many former tickers lack independently verified prices. The audit reports them instead of silently removing them. Tested Alpha Vantage request handling with fixtures. A separate public demo sample matched all 99 overlapping IBM closes from 2026-08-10 to 2026-12-29 within 5 basis points.
 
 ## Local workflow
 
@@ -20,7 +20,7 @@ python -m src.cli baseline QQQ --benchmark SPY --start 2000-01-03 --end 2026-12-
 python -m src.cli sync-data --symbols-file examples/us-watchlist.txt --start 2025-01-01 --end 2026-12-29
 ```
 
-The watchlist contains 262 examples chosen today. It has survivorship bias. It is suitable for data collection and plumbing tests. To permit selected watchlist tickers in the research CLI, pass `--extended-universe --universe AAPL MSFT`. This adds just those symbols to the original approval list for that command. Data availability is separate from approval.
+The watchlist contains 262 examples selected on 2026-12-30. It has survivorship bias. It is suitable for data collection and plumbing tests. To permit selected watchlist tickers in the research CLI, pass `--extended-universe --universe AAPL MSFT`. This adds just those symbols to the original approval list for that command. Data availability is separate from approval.
 
 **Cache.** One writer per directory. Keep Yahoo data for personal research. Each completed ticker gets an atomic Parquet replacement. Repeat the same command after interruption. A missing bar, including dates before a listing, gives a partial report and nonzero exit. Narrow the dates explicitly if that is the intended study. No missing price is filled. Daily repairs include a neighboring observation to detect changed closes or adjustments. A changed basis triggers a refresh of the entire stored range. Use `--force` for revisions inside an otherwise complete range. Intraday periods are UTC bar starts from the regular XNYS session with early closes. Use recent windows up to seven days for 1m and up to 60 days for 5m, 15m, 30m or 1h. Yahoo can restrict availability further. Weekly and monthly coverage is by period. Intraday data is for research and inspection only.
 

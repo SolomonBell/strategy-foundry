@@ -126,3 +126,15 @@ def test_watchlist_is_scoped():
     with pytest.raises(ValueError):
         with with_watchlist(["NOTREAL"]):
             pass
+
+
+def test_example_watchlist():
+    from pathlib import Path
+    from src.data.providers import checked_symbol
+    from src.universe.catalog import approved_symbols
+
+    path = Path(__file__).resolve().parents[1] / "examples" / "us-watchlist.txt"
+    symbols = path.read_text().splitlines()
+    assert len(symbols) == len(set(symbols)) == 262
+    assert all(checked_symbol(symbol) == symbol for symbol in symbols)
+    assert approved_symbols() <= set(symbols)
