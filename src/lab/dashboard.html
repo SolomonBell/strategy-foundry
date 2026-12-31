@@ -15,7 +15,9 @@ canvas{width:100%;height:300px;display:block}#plot{position:relative}#tip{positi
 <main><div class="row"><div><h1>Portfolio lab</h1><p id="summary">Test portfolio rules against a benchmark using daily closing prices.</p></div>
 <div class="row"><button id="download" hidden>Export JSON ↓</button><button class="primary" id="edit">Study settings</button></div></div>
 <form id="form" hidden><div class="row"><h2>Study settings</h2><small id="cache"></small></div>
-<div class="fields">
+<div class="row" style="margin-top:12px"><input style="flex:1;min-width:180px" id="idea" aria-label="Strategy idea" placeholder="63-day momentum on QQQ, GLD and TLT, top 2 monthly vs SPY at 5 bps"><button type="button" id="draft">Fill settings</button></div>
+<p id="parsed">Describe a daily momentum or reversal rule. Review the fields before running.</p>
+<div class="fields"><label>Lookback (0 = search)<input type="number" name="lookback" min="0" max="1260" value="0" required></label>
 <label id="symbols">Assets<input name="symbols" required value="QQQ, TLT, GLD, IWM"></label>
 <label>Benchmark<input name="benchmark" required value="SPY"></label>
 <label>Rule family<select name="style"><option value="both">Momentum + reversal</option><option value="momentum">Momentum</option><option value="reversal">Reversal</option></select></label>
@@ -98,6 +100,12 @@ table('windows',['Test start','Test end','Selected rule','Training Sharpe','Test
 selected='Walk-forward';showTab(0);choose(selected)}
 el('download').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(R)],{type:'application/json'}));a.download='portfolio-study.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 el('edit').onclick=()=>el('form').hidden=!el('form').hidden;
+el('draft').onclick=async()=>{try{
+const resp=await fetch('/draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idea:el('idea').value})});
+const result=await resp.json();if(!resp.ok)throw Error(result.error);
+for(const [k,v] of Object.entries(result))el('form').elements.namedItem(k).value=Array.isArray(v)?v.join(', '):v;
+txt('parsed','Recognized '+Object.keys(result).join(', ')+'. Other fields retain their values. Check all settings before running.');txt('error','')
+}catch(e){txt('error',e.message)}};
 el('form').onsubmit=async e=>{e.preventDefault();const opt=Object.fromEntries(new FormData(e.target));for(const n of all('input[type=number]'))opt[n.name]=Number(n.value);opt.symbols=opt.symbols.trim().split(/[,\s]+/);
 el('run').disabled=true;txt('run','Testing windows…');txt('error','');
 try{let res=await fetch('/study',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(opt)});let result=await res.json();if(!res.ok)throw Error(result.error);render(result)}catch(err){txt('error',err.message)}finally{el('run').disabled=false;txt('run','Run study →')}};

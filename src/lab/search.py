@@ -4,15 +4,15 @@ import numpy as np
 from .portfolio import Rule
 
 
-def candidates(n, holdings, style="both", rebalance=21):
+def candidates(n, holdings, style="both", rebalance=21, lookback=0):
     if not 1 <= holdings <= n or style not in {"both", "momentum", "reversal"}:
         raise ValueError("Select valid holdings and strategy family")
     styles = ["momentum", "reversal"] if style == "both" else [style]
     return [
         Rule(days, k, rebalance, s)
         for s in styles
-        for k in sorted({1, holdings})
-        for days in (21, 63, 126)
+        for k in ([holdings] if lookback else sorted({1, holdings}))
+        for days in ([lookback] if lookback else (21, 63, 126))
     ]
 
 

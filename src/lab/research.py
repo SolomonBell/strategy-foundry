@@ -24,6 +24,7 @@ def study(
     trials=6,
     paths=1000,
     seed=42,
+    lookback=0,
 ):
     if (
         not isinstance(symbols, list)
@@ -46,7 +47,9 @@ def study(
     if a >= b or (b - a).days > 15000:
         raise ValueError("Use a study between 1 day and 41 years")
     prices, ref = panel(DataCache(Path(cache_dir)), symbols, benchmark, a, b)
-    rules = candidates(len(prices.columns), holdings, style, rebalance)
+    if type(lookback) != int or not 0 <= lookback <= 1260:
+        raise ValueError("Lookback must be 0–1260")
+    rules = candidates(len(prices.columns), holdings, style, rebalance, lookback)
     result = compare(prices, ref, rules, train, test, cost, learner(trials))
     result["scenarios"] = bootstrap(result, paths=paths, seed=seed)
     result["settings"] = dict(
@@ -62,6 +65,7 @@ def study(
         trials=trials,
         paths=paths,
         seed=seed,
+        lookback=lookback,
         style=style,
     )
     return result

@@ -61,7 +61,7 @@ def server(cache_dir, port):
         def do_POST(self):
             if (
                 not self.allowed()
-                or self.path != "/study"
+                or self.path not in {"/study", "/draft"}
                 or self.headers.get_content_type() != "application/json"
             ):
                 return self.reply(403, "{}")
@@ -72,6 +72,18 @@ def server(cache_dir, port):
                 options = json.loads(self.rfile.read(length))
                 if not isinstance(options, dict) or "cache_dir" in options:
                     raise ValueError("Invalid request")
+                if self.path == "/draft":
+                    from .ideas import draft
+
+                    return self.reply(
+                        200,
+                        json.dumps(
+                            draft(
+                                options.get("idea"),
+                                {p.stem for p in (root / "daily").glob("*.parquet")},
+                            )
+                        ),
+                    )
                 if not isinstance(options.get("benchmark"), str) or not isinstance(
                     options.get("style"), str
                 ):
