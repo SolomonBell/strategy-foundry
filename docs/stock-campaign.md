@@ -44,3 +44,13 @@ python -m scripts.audit_campaign /tmp/foundry-results
 ```
 
 The first command writes the eight study files, eight HTML reports and a campaign summary. The second checks timing, training choices, daily paths, benchmark alignment, annualization, drawdown and adjusted p-values.
+
+## Audit findings
+
+The consistency audit passed for 18,144 daily portfolio returns across eight runs. All 144 training decisions matched the highest defined training Sharpe in the trial log. Forward returns matched the selected fixed rule within each window. Recomputed annualized returns, peak losses, shared benchmark returns and campaign-level corrections agreed. A separate regression test changes all prices after the training boundary and checks that neither the first training trace nor its selected rule changes.
+
+The repeated windows are not independent research replications. Training periods overlap, test results can influence later training, and several strategies share the same stocks. A 21-session block is one assumption about serial dependence. The minimum possible raw p-value with 1,999 resamples is 0.0005, so the smallest possible adjusted p-value across 144 comparisons is 0.072. The campaign-wide test cannot resolve a 5% rejection at that precision. The smallest observed raw p-value among the eight adaptive rows is above 0.30. A higher-resolution check is reported below.
+
+The five largest risks to interpretation are the current-member screen, corporate-action history, concentrated positions, simulated execution and reusing the same historical period for multiple experiments. In particular, a 20-position maximum still permits a single holding. The dashboard and exports flag this concentration. Use point-in-time membership with delistings and untouched forward data before drawing broader conclusions.
+
+A second pass used 19,999 paired resamples for each of three block lengths. The smallest unadjusted p-values across the eight adaptive rows were 0.29185 for five sessions, 0.29555 for 21 sessions and 0.29360 for 63 sessions. All campaign-adjusted values remained 1.0. This sensitivity check supports the same limited conclusion across the three block lengths.

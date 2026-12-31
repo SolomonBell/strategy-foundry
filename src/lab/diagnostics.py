@@ -55,6 +55,11 @@ def diagnostics(study, seed=42):
     gap = float(np.median(gaps)) if gaps else None
     adaptive = next(r for r in study["ranking"] if r["name"] == "Walk-forward")
     flags = []
+    singles = sum(f.get("selected", {}).get("holdings") == 1 for f in study["folds"])
+    if singles and len(study.get("settings", {}).get("symbols", [])) > 1:
+        flags.append(
+            f"Single-position rules selected in {singles} of {len(pairs)} test windows"
+        )
     if len(gaps) < 5:
         flags.append("Fewer than five comparable test windows")
     if gap is not None and gap > 0.5:
@@ -65,6 +70,7 @@ def diagnostics(study, seed=42):
         flags.append("No significant excess return after multiple comparisons")
     return {
         "tests": len(names),
+        "single_position_windows": singles,
         "median_sharpe_drop": gap,
         "comparable_windows": len(gaps),
         "flags": flags,

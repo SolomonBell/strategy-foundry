@@ -23,6 +23,19 @@ def draft(text, available):
         raise ValueError(
             "Unsupported instruction. Use a supported daily strategy and explicit tickers."
         )
+    if re.search(r"(?<!\w)[-−]\s*\d", text):
+        raise ValueError("Negative parameters are not supported")
+    if (
+        len(
+            re.findall(
+                r"\b(?:weekly|monthly|daily|quarterly|every \d+ (?:days?|sessions?))\b",
+                text,
+                re.IGNORECASE,
+            )
+        )
+        > 1
+    ):
+        raise ValueError("Choose one rebalance interval")
     styles = [
         k
         for k, v in FAMILIES.items()
@@ -86,11 +99,7 @@ def draft(text, available):
             continue
         if token.upper() in available and (token.isupper() or len(token) > 1):
             names.append(token.upper())
-        elif (
-            token.isupper()
-            and len(token) > 1
-            and token not in {"ETF", "ETFS", "BPS", "USD"}
-        ):
+        elif token.isupper() and token not in {"ETF", "ETFS", "BPS", "USD"}:
             raise ValueError(f"No cached prices for {token}")
     if not names:
         raise ValueError("Include cached ticker symbols, for example QQQ, TLT and GLD")
@@ -100,6 +109,10 @@ def draft(text, available):
     result["holdings"] = int(
         capture(r"\b(?:top|hold|pick|best)\s+(\d+)") or min(len(result["symbols"]), 2)
     )
+    if result["style"] == "pairs" and (
+        len(result["symbols"]) != 2 or result["holdings"] != 2
+    ):
+        raise ValueError("Pairs require two symbols and two holdings")
     if not 1 <= result["holdings"] <= len(result["symbols"]):
         raise ValueError("Holdings exceed available assets")
     for key, pattern, cast in [

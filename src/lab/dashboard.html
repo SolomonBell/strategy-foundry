@@ -59,7 +59,7 @@ body{background:#f2f5f4}header{background:#0d2931}#summary{overflow-wrap:anywher
 <div id="results" hidden><nav><button class="active">Performance</button><button>Diagnostics</button><button>Scenarios</button><button>Research log</button></nav>
 <div class="tab">
 <div class="metrics" id="metrics"></div>
-<div id="readout"><section><div class="row"><h2>Growth of $10,000</h2><div class="ranges" id="ranges"><button data-days="252">1Y</button><button data-days="756">3Y</button><button data-days="1260">5Y</button><button class="active" data-days="0">All</button></div></div>
+<div id="readout"><section><div class="row"><h2>Growth indexed to $10,000</h2><div class="ranges" id="ranges"><button data-days="252">1Y</button><button data-days="756">3Y</button><button data-days="1260">5Y</button><button class="active" data-days="0">All</button></div></div>
 <div class="legend" id="legend"></div><div id="plot"><canvas id="chart" aria-label="Growth of the selected portfolio and benchmark across test windows"></canvas><div id="tip" hidden></div></div>
 <small id="note"></small></section>
 <section id="brief"><div><small>WALK-FORWARD · TEST WINDOWS</small><strong id="win"></strong><p>finished above zero after costs</p><div id="bars" aria-label="Returns by test window"></div></div><hr><div><h2>Evidence check</h2><p id="flags"></p></div><button id="more" type="button">Review diagnostics →</button></section></div>
@@ -111,7 +111,7 @@ series.forEach((s,j)=>{g.fillStyle=colors[j];g.beginPath();g.arc(X(i),Y(s[i]),4,
 tip.style.left=Math.max(0,Math.min(w-200,X(i)+10))+'px';tip.textContent=dates[i]+' · '+money(series[0][i])+' / '+money(series[1][i])}
 const legend=el('legend');legend.replaceChildren();
 [selected,R.settings.benchmark,dates[0]+' — '+dates.at(-1)].forEach((s,i)=>{const span=document.createElement('span');if(i<2){let mark=document.createElement('b');mark.style.background=colors[i];span.append(mark)}span.append(s);legend.append(span)});
-txt('note','Chart rebased to the selected range. Metrics above cover all test windows.')}
+txt('note','Chart rebased to this range. Metrics cover all test windows.'+(R.settings.capital?' Liquidity uses '+money(R.settings.capital)+' per window.':''))}
 el('chart').onpointermove=e=>draw(e.offsetX);el('chart').onpointerleave=()=>draw();window.onresize=()=>draw();
 function log(){const f=R.folds[el('fold').value];txt('decision','Trained '+f.train_start+' to '+f.train_end+' · Selected '+f.name);
 table('trace',['Round','Trial','Rule','Train Sharpe','Reward','Assessment','Prior leader'],f.trace.map((t,i)=>[t.round||1,i+1,t.rule,num(t.training_sharpe),num(t.reward),t.critique,t.parent||'—']))}
@@ -121,8 +121,8 @@ const list=await (await fetch('/history')).json();if(!Array.isArray(list))return
 el('history').replaceChildren(new Option('Saved studies',''),...list.map(x=>new Option(x.name+' · v'+x.version+' · '+x.created.slice(0,10),x.id)));
 el('history').hidden=!list.length}
 el('history').onchange=async e=>{if(!e.target.value)return;
-el('form').reset();const r=await (await fetch('/history/'+e.target.value)).json();if(r.error){txt('error',r.error);return}
-for(const [k,v] of Object.entries({...r.settings,name:r.revision.name})){let field=el('form').elements.namedItem(k);if(field)field.value=Array.isArray(v)?v.join(', '):v}
+const id=e.target.value;const r=await (await fetch('/history/'+id)).json();if(el('history').value!==id)return;if(r.error){txt('error',r.error);return}
+el('form').reset();txt('parsed','');txt('error','');for(const [k,v] of Object.entries({...r.settings,name:r.revision.name})){let field=el('form').elements.namedItem(k);if(field)field.value=Array.isArray(v)?v.join(', '):v}
 render(r)};
 el('more').onclick=()=>{showTab(1);el('results').scrollIntoView()};
 function diagnostics(r){
@@ -136,21 +136,21 @@ el('bars').replaceChildren(...r.folds.map((f,i)=>{
  bar.title=f.start+' to '+f.end+' · '+pct(v);bar.setAttribute('aria-label',bar.title);
  bar.onclick=()=>{el('fold').selectedIndex=i;log();showTab(3);el('results').scrollIntoView()};bar.onkeydown=e=>{if(e.key==='Enter')bar.click()};return bar}));
 if(!d){txt('flags','Rerun for diagnostics');return}
-txt('flags',d.flags.at(-1)||'No preset warnings. Review the assumptions.');
+txt('flags',d.flags.join('. ')||'No preset warnings. Review the assumptions.');
 txt('alerts',d.flags.join('. ')||'No preset warnings. This does not establish future performance.');
 txt('correction','One-sided test of mean daily log excess return. '+d.repetitions+' paired block resamples, adjusted across '+d.tests+' strategies. The adjustment excludes other studies. A dash means insufficient data or variation.');
 const pv=x=>x==null?'—':x.toFixed(4);
 cards('diag',[['Adjusted p-value',pv(a.adjusted_p),'Walk-forward vs '+s.benchmark],['Sharpe drop',num(d.median_sharpe_drop),'Median training minus test'],['Fee drag',pct(a.cost_drag_pct),'Compounded one-way costs'],['Peak participation',s.capital?pct(a.peak_participation_pct):'Off','Order share of dollar volume']]);
 table('evidence',['Portfolio','Excess (pp)','Raw p','Adjusted p','Costs','Peak ADV','Gross exposure'],r.ranking.map(x=>[x.name,num(x.excess_pp),pv(x.p_value),pv(x.adjusted_p),pct(x.cost_drag_pct),s.capital?pct(x.peak_participation_pct):'Off',pct(x.exposure_pct)]));
 const q=r.folds.at(-1).selected,ok=['momentum','reversal'].includes(q.style);
-txt('verifyText',ok?'Check the last selected rule using LEAN indicators and portfolio accounting.':'Only momentum and reversal support LEAN verification.');
+txt('verifyText',ok?'This separate replay checks the last rule with flat fees only. It excludes adaptive selection, impact and participation limits.':'Only momentum and reversal support LEAN verification.');
 el('command').hidden=!ok;
 if(ok)txt('command','python -m src.cli verify-lab '+s.symbols.join(' ')+' --style '+q.style+' --lookback '+q.lookback+' --holdings '+q.holdings+' --rebalance '+q.rebalance+' --cost '+s.cost+' --start '+s.start+' --end '+s.end);
 }
 function render(r){
 R=r;el('report').hidden=!!snapshot||!r.revision;if(r.revision)el('report').href='/report/'+r.revision.id;el('results').hidden=false;el('empty').hidden=true;el('download').hidden=false;el('form').hidden=true;
 const s=r.settings,m=r.scenarios;
-txt('summary',(r.revision?r.revision.name+' · v'+r.revision.version+' / ':'')+s.symbols.join(' · ')+'   /   '+r.folds.length+' test windows   /   '+s.cost+' bps per side');
+txt('summary',(r.revision?r.revision.name+' · v'+r.revision.version+' / ':'')+(s.symbols.length>8?s.symbols.length+' assets':s.symbols.join(' · '))+'   /   '+r.folds.length+' test windows   /   '+s.cost+' bps base fee'+(s.capital?' + spread and impact on '+money(s.capital):' per side'));
 txt('foot',(s.rounds||1)+' search rounds · '+s.train+' training sessions · '+s.test+' test sessions per window · '+r.unused+' trailing sessions excluded. Each window resets to cash. Benchmark returns use the same within-window dates. Historical research only.');
 table('rank',['Strategy','Return','CAGR','Sharpe','Sortino','Calmar','Beta','Volatility','Max DD'],r.ranking.map(x=>[x.name,pct(x.total_pct),pct(x.cagr_pct),num(x.sharpe),num(x.sortino),num(x.calmar),num(x.beta),pct(x.volatility_pct),pct(x.drawdown_pct)]));
 all('#rank tbody tr').forEach((tr,i)=>{tr.tabIndex=0;tr.onclick=()=>{choose(r.ranking[i].name);el('metrics').scrollIntoView()};tr.onkeydown=e=>{if(e.key==='Enter')tr.click()}});
@@ -162,7 +162,7 @@ table('windows',['Test start','Test end','Selected rule','Training Sharpe','Test
 diagnostics(r);selected='Walk-forward';showTab(0);choose(selected)}
 el('download').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(R)],{type:'application/json'}));a.download='portfolio-study.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 el('edit').onclick=()=>el('form').hidden=!el('form').hidden;
-el('draft').onclick=async()=>{try{
+el('draft').onclick=async()=>{txt('parsed','');try{
 const resp=await fetch('/draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idea:el('idea').value})});
 const result=await resp.json();if(!resp.ok)throw Error(result.error);if(!('lookback' in result))result.lookback=0;if(result.lookback)result.rounds=1;
 for(const [k,v] of Object.entries(result))el('form').elements.namedItem(k).value=Array.isArray(v)?v.join(', '):v;
@@ -170,7 +170,7 @@ txt('parsed','Recognized '+Object.keys(result).join(', ')+'. Other fields retain
 }catch(e){txt('error',e.message)}};
 el('form').addEventListener('invalid',e=>{const box=e.target.closest('details');if(box)box.open=true},true);
 el('form').onsubmit=async e=>{e.preventDefault();const opt=Object.fromEntries(new FormData(e.target));for(const n of all('input[type=number]'))opt[n.name]=Number(n.value);opt.symbols=opt.symbols.trim().split(/[,\s]+/);
-el('run').disabled=true;txt('run','Testing windows…');txt('error','');
-try{let res=await fetch('/study',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(opt)});let result=await res.json();if(!res.ok)throw Error(result.error);render(result);refresh()}catch(err){txt('error',err.message)}finally{el('run').disabled=false;txt('run','Run study →')}};
+el('run').disabled=true;el('history').disabled=true;txt('run','Testing windows…');txt('error','');
+try{let res=await fetch('/study',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(opt)});let result=await res.json();if(!res.ok)throw Error(result.error);render(result);refresh()}catch(err){txt('error',err.message)}finally{el('run').disabled=false;el('history').disabled=false;txt('run','Run study →')}};
 if(snapshot){el('edit').hidden=true;txt('badge','● SAVED STUDY');render(snapshot)}else{refresh();el('form').hidden=false;fetch('/symbols').then(x=>x.json()).then(a=>txt('cache',a.length?a.length+' cached symbols':'No prices found. Set --cache-dir to the folder containing daily/.'))}
 </script></body></html>
